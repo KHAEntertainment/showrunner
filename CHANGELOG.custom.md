@@ -8,6 +8,67 @@ build metadata in `skills/dev/SKILL.md` (`2.0.0+upstream.3e87db0`). Entries belo
 `v2.0.0` predate that scheme: they use `custom-vX.Y.Z-upstream.SHA` headings and
 record upstream SHAs as plain text in their `### Upstream` blocks.
 
+## v2.2.0 — 2026-12-31
+
+### Added
+
+- `/dev plan` turns Phase 1.5 intake into a Technical Plan. Later phases
+  reuse the approved revision. Research can use the built-in read-only
+  lane (C1) or a pinned provider (C2). The C2 locator checks the provider
+  against its pin (#206, #207).
+- Goal runs check execution authority at the gates, record recovery
+  decisions and reconcile the ledger before resuming. Lifecycle clocks
+  track elapsed time separately from context resets (#193, #194, #196).
+- A read-only completion verifier, `verify_goal_completion.py`, checks the
+  evidence for `GOAL-COMPLETE` and returns `completion-result-v1`. The ledger
+  records `completion_results` and structured `evidence_ref` values (#195).
+  A goal spanning several Issues names its parent and ties all acceptance
+  criteria to one revision (#266).
+- `inventory_reconcile.py` compares the ledger with agents, worktrees and
+  shells. It reports agents idle for more than 60 minutes and flags open
+  requests that prevent archiving. It takes no action itself (#112).
+- The v2.2 admission ledger maps requirements to milestones M2–M6
+  (#183, #219, #197, PR #271). The SC-1–SC-9 contract specifications
+  ship with fixtures. CI checks the contract digests through
+  `scripts/verify.sh` (#184, #233).
+- Tests check repository-relative links in the README and docs (#258,
+  PR #269) and compare the CI job names in `PROJECT_CONTEXT.md` with
+  the workflows (#259, PR #270).
+
+### Changed
+
+- The plugin is now `dev`, with `/dev` and `/dev:readme-authoring`
+  ([#182](https://github.com/KHAEntertainment/showrunner/issues/182), PR #272).
+  README authoring moved from `skills/readme/` to `skills/readme-authoring/`.
+  Existing `dev-skill` users can follow the
+  [migration steps](docs/install.md#migrate-to-the-dev-suite) to avoid
+  duplicate commands.
+- `install.sh` and `install.ps1` install both skills by default. They back
+  up legacy commands and refuse to migrate symlinked command paths.
+  They replace dangling discovery links and preserve links to other
+  live targets.
+  Catalog, version and suite parity checks cover the renamed plugin.
+- The Kilo inspector shares its fetch helpers. A review can count as
+  `completed_on_head` while its findings still block the gate (#124).
+- The README identifies Traycer as the current host for the Showrunner
+  coordinator (#248). The project counter now links to the gallery (#169).
+
+### Fixed
+
+- The validator catches home paths followed by punctuation it previously
+  missed at the right boundary (#116).
+- When GitHub drops the PR from a run's listing after merge,
+  `applies_verbatim` can match the run by head SHA. The verifier requires
+  the same head repository and rejects fork runs (#264).
+- Corrected the SC-3 fixtures and SC-4 and SC-9 references (#233), and
+  aligned the policy docs with the shipped providers and manifest (#220).
+  ADR-009 now records that the static guard never shipped and explains
+  how tests check the resolver's read-only behavior (#215).
+
+### Upstream
+
+Base unchanged (`upstream.3e87db0`). No new upstream source incorporated.
+
 ## v2.1.4 — 2026-11-02
 
 ### Added
