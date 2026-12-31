@@ -100,8 +100,6 @@ QA runs by risk tier: only a T0 change (no executable file and nothing under the
 
 You need Claude Code, Git, a signed-in GitHub CLI (`gh`), Python 3, and [RTK](https://github.com/rtk-ai/rtk) (`brew install rtk`).
 
-The commands below apply once the catalog lists `dev`. While it still lists `dev-skill` at v2.1.4, use the [manual installer](docs/install.md#manual-installation) from this branch to try both skills.
-
 ```bash
 claude plugin marketplace add KHAEntertainment/marketplace
 claude plugin install dev@kha-marketplace

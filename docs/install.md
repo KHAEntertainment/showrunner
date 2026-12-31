@@ -15,10 +15,6 @@ Every way to install, update, and invoke `/dev`. For the short version, see the
 
 ## Plugin install (recommended)
 
-Use these commands once the central catalog lists `dev`. The v2.1.4
-entry still uses `dev-skill`. For a pre-release check, use the
-[manual installer](#manual-installation) from this checkout.
-
 ```bash
 claude plugin marketplace add KHAEntertainment/marketplace
 claude plugin install dev@kha-marketplace

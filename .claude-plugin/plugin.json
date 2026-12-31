@@ -1,6 +1,6 @@
 {
   "name": "dev",
-  "version": "2.1.4",
+  "version": "2.2.0",
   "description": "Turns Claude Code into a Tech Lead running an Issue-to-PR SOP: requirements, worktrees, delegated workers, QA, review, and retro gates.",
   "author": {
     "name": "KHA Entertainment",
