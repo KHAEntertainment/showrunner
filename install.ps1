@@ -3,7 +3,7 @@
 Installs the English /dev personal Skill for Claude Code on Windows.
 
 .DESCRIPTION
-Installs skills\dev as a personal Claude Code Skill. The installed copy has its
+Installs dev and dev-readme-authoring. Each installed copy has its
 ${CLAUDE_SKILL_DIR} references replaced by its absolute path, so harnesses other
 than Claude Code can resolve them.
 
@@ -31,7 +31,7 @@ Only "en" is accepted; Chinese is not distributed.
 Claude Code configuration directory. Defaults to CLAUDE_CONFIG_DIR or "$env:USERPROFILE\.claude".
 
 .PARAMETER Target
-Exact dev Skill directory to install into; must end in \dev.
+Install only dev at this exact directory; must end in \dev.
 
 .PARAMETER MigrateLegacy
 Back up and remove legacy commands\dev.md and commands\dev.
@@ -41,6 +41,9 @@ Leave legacy commands in place.
 
 .PARAMETER NoAgentsLink
 Do not create or touch the "$env:USERPROFILE\.agents\skills\dev" Codex discovery link.
+
+.PARAMETER Uninstall
+Move the selected skills to backup and remove their matching discovery links.
 
 .PARAMETER DryRun
 Validate and report without changing any files.
@@ -58,6 +61,7 @@ param(
     [switch]$MigrateLegacy,
     [switch]$KeepLegacy,
     [switch]$NoAgentsLink,
+    [switch]$Uninstall,
     [switch]$DryRun
 )
 
@@ -193,18 +197,19 @@ if ($hasOwnGit) {
     }
 }
 
-# Archives $installCommit's skills/dev into $Destination (which must
+# Archives $installCommit's selected payload into $Destination (which must
 # already exist and be empty). Shared by the preflight check below and the
 # real staging step further down so both extract the exact same commit
 # through the exact same path.
-function Export-CommittedSkillsDev([string]$Destination) {
+function Export-CommittedPayload([string]$Destination) {
     $archiveFile = Join-Path ([IO.Path]::GetTempPath()) ("dev-archive-" + [guid]::NewGuid() + ".tar")
     try {
         # Written to a temp file rather than piping git's binary stdout
         # through the PowerShell pipeline: native-to-native pipes in
         # PowerShell can reinterpret/corrupt binary streams (encoding and
         # newline translation), which a file handoff avoids entirely.
-        $archiveResult = Invoke-GitClean -ArgumentList @("-C", $PSScriptRoot, "archive", "-o", $archiveFile, $installCommit, "--", "skills/dev")
+        $paths = if ($targetWasExplicit) { @("skills/dev") } else { @("skills", ".claude-plugin/plugin.json") }
+        $archiveResult = Invoke-GitClean -ArgumentList (@("-C", $PSScriptRoot, "archive", "-o", $archiveFile, $installCommit, "--") + $paths)
         if ($archiveResult.ExitCode -ne 0) {
             # Name git's own cause (Issue #51, L1): its stderr is the only
             # thing that says why the archive failed.
@@ -216,7 +221,7 @@ function Export-CommittedSkillsDev([string]$Destination) {
         # processes backslash escapes in a -C argument, and $Destination can
         # live under a caller-chosen path (TMPDIR, or the target's parent).
         Push-Location -LiteralPath $Destination
-        try { & $tarCommand.Source -xf $archiveFile --strip-components=2 }
+        try { & $tarCommand.Source -xf $archiveFile }
         finally { Pop-Location }
         if ($LASTEXITCODE -ne 0) { throw "tar extraction failed with exit code $LASTEXITCODE" }
     }
@@ -263,9 +268,23 @@ $unsafeTargets = @([IO.Path]::GetPathRoot($Target), $env:USERPROFILE, $ConfigDir
 if ($unsafeTargets -contains $Target) {
     throw "Unsafe install target: $Target"
 }
-if (Test-Path $Target) {
-    $targetItem = Get-Item $Target -Force
-    if ($targetItem.LinkType) { throw "Refusing to replace symlink target: $Target" }
+$targetParent = Split-Path $Target -Parent
+if (-not $targetParent) { $targetParent = "." }
+$skills = @(
+    [pscustomobject]@{ Name = "dev"; Destination = $Target; Backup = "skill"; Link = $agentsLinkPath }
+    if (-not $targetWasExplicit) {
+        [pscustomobject]@{
+            Name = "readme-authoring"
+            Destination = Join-Path $targetParent "dev-readme-authoring"
+            Backup = "dev-readme-authoring"
+            Link = if ($agentsLinkPath) { ($agentsLinkPath + "-readme-authoring") }
+        }
+    }
+)
+foreach ($skill in $skills) {
+    $item = Get-Item -LiteralPath $skill.Destination -Force -ErrorAction SilentlyContinue
+    if ($item -and $item.LinkType) { throw "Refusing to replace symlink target: $($skill.Destination)" }
+    if ($item -and -not $item.PSIsContainer) { throw "Target exists and is not a directory: $($skill.Destination)" }
 }
 
 $pythonCommand = Get-Command python3 -ErrorAction SilentlyContinue
@@ -279,32 +298,32 @@ if ($gitValidationError) {
 if ($isGitCheckout -and -not $tarCommand) {
     throw "This is a git checkout of the Skill, but tar is required to stage it safely from git content. Install tar, or install from a release tarball instead."
 }
-# Preflight validates the tree that will actually be installed. In git
-# mode that is the committed content at installCommit, not $source: an
-# uncommitted local edit or deletion under $source must not block
-# installing a perfectly valid committed tree, and conversely, a genuinely
-# broken committed tree must still be caught here, before any mutation.
-# This costs a second archive/extract beyond the one staging does later
-# (cheap for a skill-sized tree) rather than skipping preflight validation
-# for git mode entirely.
-if ($isGitCheckout) {
-    $preflightDir = Join-Path ([IO.Path]::GetTempPath()) ("dev-preflight-" + [guid]::NewGuid())
-    New-Item -ItemType Directory -Path $preflightDir | Out-Null
-    try {
-        Export-CommittedSkillsDev -Destination $preflightDir
-        & $pythonExe $validator --skill-dir $preflightDir
-        if ($LASTEXITCODE -ne 0) { throw "Skill validation failed." }
+# Validate the staged manifest with the staged skills, even for a dirty checkout.
+function Export-ValidatedPayload([string]$Root) {
+    if ($isGitCheckout) {
+        Export-CommittedPayload -Destination $Root
     }
-    finally {
-        Remove-Item $preflightDir -Recurse -Force -ErrorAction SilentlyContinue
+    elseif ($targetWasExplicit) {
+        New-Item -ItemType Directory -Path (Join-Path $Root "skills") | Out-Null
+        Copy-Item -LiteralPath $source -Destination (Join-Path $Root "skills\dev") -Recurse -Force
     }
-}
-else {
-    & $pythonExe $validator --skill-dir $source
+    else {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "skills") -Destination $Root -Recurse -Force
+        New-Item -ItemType Directory -Path (Join-Path $Root ".claude-plugin") | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot ".claude-plugin\plugin.json") -Destination (Join-Path $Root ".claude-plugin")
+    }
+    if ($targetWasExplicit) { & $pythonExe $validator --skill-dir (Join-Path $Root "skills\dev") }
+    else { & $pythonExe $validator --suite-root $Root }
     if ($LASTEXITCODE -ne 0) { throw "Skill validation failed." }
 }
+if (-not $Uninstall) {
+    $preflightDir = Join-Path ([IO.Path]::GetTempPath()) ("dev-preflight-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $preflightDir | Out-Null
+    try { Export-ValidatedPayload $preflightDir }
+    finally { Remove-Item -LiteralPath $preflightDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
 
-$migrate = if ($MigrateLegacy) { $true } elseif ($KeepLegacy) { $false } else { -not $targetWasExplicit }
+$migrate = if ($Uninstall) { $false } elseif ($MigrateLegacy) { $true } elseif ($KeepLegacy) { $false } else { -not $targetWasExplicit }
 $legacyFile = Join-Path $ConfigDir "commands\dev.md"
 $legacyDir = Join-Path $ConfigDir "commands\dev"
 if ($migrate) {
@@ -316,46 +335,29 @@ if ($migrate) {
     }
 }
 
-Write-Host "Source: $source"
-Write-Host "Target: $Target"
+if ($Uninstall) { Write-Host "Uninstall (move to backup)" }
+foreach ($skill in $skills) {
+    Write-Host "Source: $(Join-Path $PSScriptRoot "skills\$($skill.Name)")"
+    Write-Host "Target: $($skill.Destination)"
+    if ($skill.Link) { Write-Host "Codex discovery link: $($skill.Link)" }
+}
 Write-Host "Legacy migration: $migrate"
-if ($agentsLinkPath) { Write-Host "Codex discovery link: $agentsLinkPath" }
-else { Write-Host "Codex discovery link: skipped ($agentsLinkSkip)" }
+if (-not $agentsLinkPath) { Write-Host "Codex discovery link: skipped ($agentsLinkSkip)" }
 if ($DryRun) {
     Write-Host "DRY RUN: validation passed; no files changed."
     return
 }
 
-$targetParent = Split-Path $Target -Parent
-$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ") + "-$PID"
+$stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssfffffffZ") + "-$PID"
 $backup = Join-Path $ConfigDir "backups\dev\$stamp"
 $stage = Join-Path $targetParent ".dev-stage-$stamp"
-$hadTarget = $false
+$backedUp = @()
+$ownedLinks = @()
 $hadLegacyFile = $false
 $hadLegacyDir = $false
-$installedNew = $false
+$installedNew = @()
 
-try {
-    New-Item -ItemType Directory -Force -Path $targetParent | Out-Null
-    New-Item -ItemType Directory -Path $stage | Out-Null
-    if ($isGitCheckout) {
-        # Archives the exact commit already captured and validated above,
-        # not HEAD again: re-resolving HEAD here would reopen the race the
-        # earlier capture exists to close (see installCommit's capture site).
-        Export-CommittedSkillsDev -Destination $stage
-    }
-    else {
-        Copy-Item (Join-Path $source "*") $stage -Recurse -Force
-    }
-    & $pythonExe $validator --skill-dir $stage
-    if ($LASTEXITCODE -ne 0) { throw "Staged Skill validation failed." }
-
-    # Stamp only after the staged (git-archived, still variable-form) payload
-    # has passed validation, and only on the staged copy that is about to
-    # become the installed one: the repository, the preflight tree, and the
-    # validator's variable-form pins are never modified. The stamped value is
-    # the final absolute install path, not the stage path.
-    $targetAbs = Join-Path (Resolve-Path -LiteralPath $targetParent).ProviderPath (Split-Path $Target -Leaf)
+function Set-SkillStamp([string]$Root, [string]$targetAbs) {
     Assert-NoLineBreak "Resolved install target" $targetAbs
     # Byte-exact literal replacement: Latin-1 maps every byte to one char, so
     # the round trip is lossless for any file content, and String.Replace is
@@ -366,7 +368,7 @@ try {
     $latin1 = [Text.Encoding]::GetEncoding(28591)
     $stampValue = $latin1.GetString([Text.Encoding]::UTF8.GetBytes($targetAbs))
     $stampedCount = 0
-    foreach ($stampFile in Get-ChildItem -LiteralPath $stage -Recurse -File -Force) {
+    foreach ($stampFile in Get-ChildItem -LiteralPath $Root -Recurse -File -Force) {
         if ($stampFile.LinkType) { continue }
         $stampText = $latin1.GetString([IO.File]::ReadAllBytes($stampFile.FullName))
         if (-not $stampText.Contains($stampNeedle)) { continue }
@@ -379,14 +381,35 @@ try {
     }
     Write-Host "Stamped $stampedCount files with $targetAbs"
 
+}
+
+try {
+    New-Item -ItemType Directory -Force -Path $targetParent | Out-Null
+    $parentAbs = (Resolve-Path -LiteralPath $targetParent).ProviderPath
+    if (-not $Uninstall) {
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        Export-ValidatedPayload $stage
+        foreach ($skill in $skills) {
+            $absolute = Join-Path $parentAbs (Split-Path $skill.Destination -Leaf)
+            Set-SkillStamp (Join-Path $stage "skills\$($skill.Name)") $absolute
+        }
+    }
     if ($env:DEV_INSTALL_FAIL_AT -eq "after-stamp") { throw "Injected failure after stamp." }
 
     if ($env:DEV_INSTALL_FAIL_AT -eq "after-stage") { throw "Injected failure after stage." }
 
-    if (Test-Path $Target) {
+    foreach ($skill in $skills) {
+        if (-not (Test-Path -LiteralPath $skill.Destination)) { continue }
+        if ($Uninstall -and $skill.Link) {
+            $link = Get-Item -LiteralPath $skill.Link -Force -ErrorAction SilentlyContinue
+            $absolute = Join-Path $parentAbs (Split-Path $skill.Destination -Leaf)
+            if ($link -and $link.LinkType -and ([string]@($link.Target)[0] -ceq $absolute)) {
+                $ownedLinks += $link
+            }
+        }
         New-Item -ItemType Directory -Force -Path $backup | Out-Null
-        Move-Item $Target (Join-Path $backup "skill")
-        $hadTarget = $true
+        Move-Item -LiteralPath $skill.Destination -Destination (Join-Path $backup $skill.Backup)
+        $backedUp += $skill
     }
 
     if ($migrate -and ((Test-Path $legacyFile) -or (Test-Path $legacyDir))) {
@@ -404,15 +427,22 @@ try {
 
     if ($env:DEV_INSTALL_FAIL_AT -eq "after-backup") { throw "Injected failure after backup." }
 
-    Move-Item $stage $Target
-    $installedNew = $true
+    if (-not $Uninstall) {
+        foreach ($skill in $skills) {
+            Move-Item -LiteralPath (Join-Path $stage "skills\$($skill.Name)") -Destination $skill.Destination
+            $installedNew += $skill
+        }
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
     if ($env:DEV_INSTALL_FAIL_AT -eq "after-install") { throw "Injected failure after install." }
 }
 catch {
     Write-Warning "Install failed; rolling back: $_"
-    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-    if ($installedNew -and (Test-Path $Target)) { Remove-Item $Target -Recurse -Force }
-    if ($hadTarget) { Move-Item (Join-Path $backup "skill") $Target }
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    foreach ($skill in $installedNew) { Remove-Item -LiteralPath $skill.Destination -Recurse -Force }
+    foreach ($skill in $backedUp) {
+        Move-Item -LiteralPath (Join-Path $backup $skill.Backup) -Destination $skill.Destination
+    }
     if ($hadLegacyFile) {
         New-Item -ItemType Directory -Force -Path (Split-Path $legacyFile -Parent) | Out-Null
         Move-Item (Join-Path $backup "legacy\dev.md") $legacyFile
@@ -424,6 +454,11 @@ catch {
     throw
 }
 
+if ($Uninstall) {
+    foreach ($link in $ownedLinks) { $link.Delete() }
+    if (Test-Path -LiteralPath $backup) { Write-Host "Uninstalled to $backup" }
+    return
+}
 Write-Host "Installed /dev Skill at $Target"
 if ($isGitCheckout) {
     Write-Host "Installed from commit $installCommit"
@@ -436,7 +471,7 @@ if (Test-Path $backup) { Write-Host "Previous files backed up at $backup" }
 # Codex discovery link. Runs after the install is committed and outside the
 # rollback try/catch: a link problem is reported, never fatal, and never undoes
 # or blocks the install. Nothing that holds data is overwritten.
-function Set-AgentsSkillLink {
+function Set-AgentsSkillLink([string]$agentsLinkPath, [string]$targetAbs) {
     if (-not $agentsLinkPath) {
         Write-Host "Codex discovery link: skipped ($agentsLinkSkip)"
         return
@@ -480,5 +515,7 @@ function Set-AgentsSkillLink {
         Write-Warning "Codex discovery link skipped: $_"
     }
 }
-Set-AgentsSkillLink
+foreach ($skill in $skills) {
+    Set-AgentsSkillLink $skill.Link (Join-Path $parentAbs (Split-Path $skill.Destination -Leaf))
+}
 Write-Host "Restart Claude Code, then invoke /dev."

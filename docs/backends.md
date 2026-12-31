@@ -24,7 +24,9 @@ The `/dev` lead can run on Codex or OpenCode as well as Claude Code, so you can 
 
 **1. Install with the installer, not the plugin.** The marketplace plugin relies on Claude Code to expand `${CLAUDE_SKILL_DIR}` in the Skill's prompts, and no other harness does. `install.sh` and `install.ps1` write the absolute installed path into the installed copy instead, so the same files work for every harness. Use [Manual installation](install.md#manual-installation) (`./install.sh`, or `.\install.ps1` on Windows).
 
-**2. Let each harness find the Skill.** One installed copy at `~/.claude/skills/dev` serves all three harnesses:
+**2. Let each harness find the suite.** The default install stamps each skill with its own path. Alongside `dev`, the installer places the README skill in `~/.claude/skills/dev-readme-authoring` and links it at `~/.agents/skills/dev-readme-authoring`. The `dev@kha-marketplace` plugin exposes that skill as `/dev:readme-authoring`. Explicit targets install only `dev`.
+
+The main workflow uses these paths and commands:
 
 | Harness | How it finds the Skill | How you invoke it |
 | --- | --- | --- |

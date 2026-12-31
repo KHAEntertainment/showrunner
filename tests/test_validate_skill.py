@@ -697,8 +697,8 @@ class ListedSkillsTests(unittest.TestCase):
     """
 
     PLUGIN_JSON = (
-        '{"name": "dev-skill", "version": "0.0.0", '
-        '"skills": ["./skills/dev", "./skills/readme"]}'
+        '{"name": "dev", "version": "0.0.0", '
+        '"skills": ["./skills/dev", "./skills/readme-authoring"]}'
     )
 
     def setUp(self) -> None:
@@ -707,7 +707,7 @@ class ListedSkillsTests(unittest.TestCase):
         self.root = Path(tmp.name)
 
         shutil.copytree(SKILL, self.root / "skills" / "dev")
-        shutil.copytree(ROOT / "skills" / "readme", self.root / "skills" / "readme")
+        shutil.copytree(ROOT / "skills" / "readme-authoring", self.root / "skills" / "readme-authoring")
         (self.root / "scripts").mkdir(parents=True)
         shutil.copy(VALIDATOR, self.root / "scripts" / "validate_skill.py")
         shutil.copy(PROJECT_CONTEXT, self.root / "PROJECT_CONTEXT.md")
@@ -717,7 +717,7 @@ class ListedSkillsTests(unittest.TestCase):
         )
 
         self.skill_dir = self.root / "skills" / "dev"
-        self.readme_dir = self.root / "skills" / "readme"
+        self.readme_dir = self.root / "skills" / "readme-authoring"
 
     def run_validator(self, skill_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
         target = skill_dir if skill_dir is not None else self.skill_dir
@@ -737,11 +737,32 @@ class ListedSkillsTests(unittest.TestCase):
         completed = self.run_validator()
         self.assertEqual(0, completed.returncode, completed.stderr)
 
+    def test_sibling_name_must_match_directory(self) -> None:
+        entry = self.readme_dir / "SKILL.md"
+        entry.write_text(entry.read_text().replace("name: readme-authoring", "name: readme"))
+        self.assertIn("name must match directory", self.run_validator().stderr)
+
+    def test_sibling_references_must_be_portable(self) -> None:
+        with (self.readme_dir / "references/anti-slop.md").open("a") as out:
+            out.write("\n/home/alice/private\n${CLAUDE_SKILL_DIR}/lost.md\n")
+        errors = self.run_validator().stderr
+        self.assertIn("machine-specific absolute path", errors)
+        self.assertIn("references missing file: lost.md", errors)
+
+    def test_duplicate_and_outside_paths_fail(self) -> None:
+        manifest = self.root / ".claude-plugin/plugin.json"
+        manifest.write_text(self.PLUGIN_JSON.replace(
+            '"./skills/dev"', '"./skills/dev", "./skills/dev", "./skills/../outside"'
+        ))
+        errors = self.run_validator().stderr
+        self.assertIn("duplicate plugin skill", errors)
+        self.assertIn("invalid plugin skill path", errors)
+
     def test_listed_skill_missing_fails(self) -> None:
         shutil.rmtree(self.readme_dir)
         completed = self.run_validator()
         self.assertEqual(1, completed.returncode)
-        self.assertIn("listed skill is missing: ./skills/readme", completed.stderr)
+        self.assertIn("listed skill is missing: ./skills/readme-authoring", completed.stderr)
 
     def test_listed_skill_missing_frontmatter_field_fails(self) -> None:
         entry = self.readme_dir / "SKILL.md"
@@ -759,7 +780,7 @@ class ListedSkillsTests(unittest.TestCase):
         completed = self.run_validator()
         self.assertEqual(1, completed.returncode)
         self.assertIn(
-            "skills/readme missing required file: assets/README-template.md",
+            "skills/readme-authoring missing required file: assets/README-template.md",
             completed.stderr,
         )
 
@@ -775,7 +796,7 @@ class ListedSkillsTests(unittest.TestCase):
 
     def test_skills_not_a_list_fails(self) -> None:
         (self.root / ".claude-plugin" / "plugin.json").write_text(
-            '{"name": "dev-skill", "version": "0.0.0", "skills": "not-a-list"}',
+            '{"name": "dev", "version": "0.0.0", "skills": "not-a-list"}',
             encoding="utf-8",
         )
         completed = self.run_validator()

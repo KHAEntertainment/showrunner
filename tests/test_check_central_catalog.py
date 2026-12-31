@@ -21,7 +21,7 @@ TAG = "v2.1.2"
 
 
 def catalog(**overrides):
-    entry = {"name": "dev-skill", "source": {"source": "url", "url": cc.PLUGIN_URL, "ref": TAG}}
+    entry = {"name": "dev", "source": {"source": "url", "url": cc.PLUGIN_URL, "ref": TAG}}
     entry.update(overrides)
     return {"name": "kha-marketplace", "plugins": [{"name": "view-limits"}, entry]}
 
@@ -30,7 +30,7 @@ def resolver(commit=COMMIT):
     return lambda url, ref: commit
 
 
-def reader(head=COMMIT, name="dev-skill", version=VERSION):
+def reader(head=COMMIT, name="dev", version=VERSION):
     return lambda url, ref: (head, {"name": name, "version": version})
 
 
@@ -78,8 +78,15 @@ class VerifyTests(unittest.TestCase):
         dup = catalog()
         dup["plugins"].append(dict(dup["plugins"][1]))
         self.assertTrue(any("exactly one" in f for f in self.verify(dup)))
-        for bad in (None, [], {}, {"plugins": "x"}, {"plugins": [{"name": "dev-skill"}]}):
+        for bad in (None, [], {}, {"plugins": "x"}, {"plugins": [{"name": "dev"}]}):
             self.assertTrue(self.verify(bad), bad)
+
+    def test_pre_release_catalog_names_the_legacy_pin(self):
+        legacy = catalog()
+        legacy["plugins"][1]["name"] = "dev-skill"
+        self.assertEqual(self.verify(legacy), [
+            f"central catalog must list exactly one 'dev' entry, found 0; legacy 'dev-skill' pins '{TAG}'"
+        ])
 
     def test_unpublished_tag_fails(self):
         self.assertTrue(any("not published" in f for f in self.verify(resolve=lambda u, r: None)))
@@ -93,7 +100,7 @@ class VerifyTests(unittest.TestCase):
         self.assertTrue(any("version" in f for f in self.verify(read=reader(version="2.1.1"))))
 
     def test_tagged_manifest_unparseable_fails(self):
-        read = lambda u, r: (COMMIT, {"name": "dev-skill"})
+        read = lambda u, r: (COMMIT, {"name": "dev"})
         self.assertTrue(self.verify(read=read))
         read = lambda u, r: (COMMIT, ["not", "an", "object"])
         self.assertTrue(self.verify(read=read))
@@ -188,7 +195,7 @@ class RealGitTests(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         (self.repo / ".claude-plugin").mkdir()
         (self.repo / ".claude-plugin" / "plugin.json").write_text(
-            json.dumps({"name": "dev-skill", "version": "2.1.2"}), encoding="utf-8")
+            json.dumps({"name": "dev", "version": "2.1.2"}), encoding="utf-8")
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
         self.commit = self.git("rev-parse", "HEAD").strip()

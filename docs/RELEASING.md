@@ -20,7 +20,7 @@ bumped last, in the other repository (step 5).
 | `skills/dev/SKILL.md` frontmatter `version:` | semver + build metadata | `2.0.0+upstream.3e87db0` |
 | `.claude-plugin/plugin.json` `version` | plain semver | `2.0.0` |
 | git tag | `v` + semver | `v2.0.0` |
-| `KHAEntertainment/marketplace` `.claude-plugin/marketplace.json`, `dev-skill` entry `source.ref` | `v` + semver | `v2.0.0` |
+| `KHAEntertainment/marketplace` `.claude-plugin/marketplace.json`, `dev` entry `source.ref` | `v` + semver | `v2.0.0` |
 
 The Skill value carries `+upstream.<sha>` build metadata that `plugin.json`
 does not. They are **not** byte-identical — they share the same core version,
@@ -34,10 +34,10 @@ separately, over the network, by `scripts/check_central_catalog.py` (step 6).
 ## Tag scheme
 
 Plain `vX.Y.Z`, starting at `v2.0.0` (ADR-004). Note that `claude plugin tag`
-generates a *different* form — `dev-skill--v2.0.0` — which this project does not
+generates a *different* form — `dev--v2.0.0` — which this project does not
 use: the central catalog entry pins the release by its `source.ref`, and that
 `ref` is the plain `vX.Y.Z` tag (ADR-003, ADR-014). Step 6 passes only when the
-catalog's `ref` equals the tag, so a `dev-skill--vX.Y.Z` tag would never match
+catalog's `ref` equals the tag, so a `dev--vX.Y.Z` tag would never match
 what the catalog pins.
 
 `claude plugin tag --dry-run .` is still useful as a *validation* step: it
@@ -68,7 +68,7 @@ tag name it proposes; do not let it create the tag.
    sha="$(git rev-parse HEAD)"
    remote="$(python3 skills/dev/scripts/resolve_repository.py --repo-dir . --operation push \
      --dest-ref refs/tags/vX.Y.Z --tag-target "$sha" --print-push-remote)" || exit 1
-   git tag -a vX.Y.Z -m "dev-skill X.Y.Z" "$sha"
+   git tag -a vX.Y.Z -m "dev X.Y.Z" "$sha"
    test "$(git rev-parse 'vX.Y.Z^{commit}')" = "$sha" || exit 1
    git push "$remote" refs/tags/vX.Y.Z
    ```
@@ -112,14 +112,12 @@ tag name it proposes; do not let it create the tag.
 
 5. **Publish to the central catalog.** This needs the tag from steps 3 and 4,
    because the central CI clones the pinned ref. In a clone of
-   `KHAEntertainment/marketplace`, open a PR that changes only the `dev-skill`
-   entry's `source.ref` in `.claude-plugin/marketplace.json` from the previous
-   release tag to `vX.Y.Z`, and set `source.url` to
-   `https://github.com/KHAEntertainment/showrunner.git` in the same PR if it
-   still names the old repository (`.../claude-dev-skill.git`; the v2.1.2 bump
-   is the first to change it). `url` and `ref` change together, because step 6
-   compares the URL exactly and an old URL fails it. Leave `source.source`
-   (`url`) alone; the HTTPS transport is ADR-003's. That repository's `verify-catalog.yml` clones
+   `KHAEntertainment/marketplace`, open a PR to update the `dev` entry in
+   `.claude-plugin/marketplace.json`. For the first namespace release, rename
+   the existing `dev-skill` entry to `dev` in the same PR. Keep a single entry.
+   Set `source.ref` to `vX.Y.Z`, `source.source` to `url` and `source.url` to
+   `https://github.com/KHAEntertainment/showrunner.git` (ADR-003).
+   That repository's `verify-catalog.yml` clones
    every entry anonymously and checks the plugin name and any declared
    version; it must pass before the PR merges. It does not compare the plugin
    version with the tag, which is what step 6 is for. Merge the PR.
@@ -131,10 +129,10 @@ tag name it proposes; do not let it create the tag.
    ```
 
    It clones `KHAEntertainment/marketplace` `main` anonymously and passes only
-   if the catalog has exactly one `dev-skill` entry, its source is the HTTPS
+   if the catalog has exactly one `dev` entry, its source is the HTTPS
    URL above with `ref` equal to `vX.Y.Z`, the tag is published (annotated tags
    are peeled), the checkout it read is that tag's commit, and that commit's
-   `plugin.json` is named `dev-skill` at the release version. It does not run
+   `plugin.json` is named `dev` at the release version. It does not run
    in `scripts/verify.sh`: it needs the network and a published tag. It fails
    closed: exit 1 is a mismatch, exit 2 means it could not verify (no network,
    clone failure, unparseable catalog). **Exit 2 is not a pass; rerun it.** If
@@ -149,14 +147,16 @@ tag name it proposes; do not let it create the tag.
    the `url` source exists to support.
 
    ```bash
-   CLAUDE_CONFIG_DIR=/tmp/dev-skill-release-check \
+   CLAUDE_CONFIG_DIR=/tmp/dev-release-check \
      claude plugin marketplace add KHAEntertainment/marketplace
-   CLAUDE_CONFIG_DIR=/tmp/dev-skill-release-check \
-     claude plugin install dev-skill@kha-marketplace
+   CLAUDE_CONFIG_DIR=/tmp/dev-release-check \
+     claude plugin install dev@kha-marketplace
    ```
 
    Then run the migration test, which does the same for a clean install and for
-   an old-marketplace install, in directories it creates and removes itself:
+   enabled and disabled `dev-skill@kha-marketplace` installs. Have the old
+   `v2.1.4` tag available locally. Check that both skills match the release,
+   only `dev@kha-marketplace` remains and the real registry check passes:
 
    ```bash
    MIGRATION_EXPECT_TAG=vX.Y.Z bash tests/migration-scratch.sh
@@ -166,7 +166,11 @@ tag name it proposes; do not let it create the tag.
    exercises the transport real users hit. Do not skip it — manifest validation
    passing proves neither that the pinned ref exists nor that it can be fetched.
 
-   It can only be run **after** the tag is pushed and the central pin from step
+   For a pre-release rehearsal, run
+   `MIGRATION_NEW_SOURCE=local bash tests/migration-scratch.sh`. It uses
+   `HEAD` and a temporary catalog. This cannot verify the public pin.
+
+   The live check can only be run **after** the tag is pushed and the central pin from step
    5 has merged. Before that, the catalog still serves the previous release (or
    the `owner/repo` shorthand fails on a missing manifest), which tells you
    nothing about the new one.

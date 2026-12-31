@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Opt-in migration test: dev-skill@khaentertainment-dev-skill -> dev-skill@kha-marketplace.
-#
-# Needs the claude CLI, git, python3 and network access, so it is NOT part of
-# scripts/verify.sh and not named test_*.py (unittest discovery skips it). Run it
-# for the release check in docs/RELEASING.md and whenever the migration steps in
-# docs/install.md change.
+# Opt-in migration test: dev-skill@kha-marketplace -> dev@kha-marketplace.
+# Local mode uses the previous tag and HEAD from this checkout. Release mode
+# also exercises the real marketplace transport in a separate clean config.
 #
 # Safety: every claude call runs with CLAUDE_CONFIG_DIR pointing at a directory
 # this script created under its own mktemp base. It refuses an unset config dir,
@@ -14,18 +11,19 @@
 # scratch directory, while it runs.
 #
 # Usage: tests/migration-scratch.sh
-#   MIGRATION_OLD_TAG     tag holding the retired local catalog (default v2.1.1)
-#   MIGRATION_EXPECT_TAG  tag the central catalog should install (default v2.1.1;
-#                         set to the release tag after the central pin bump)
+#   MIGRATION_OLD_TAG     previous plugin tag (default v2.1.4)
+#   MIGRATION_NEW_SOURCE  local for pre-release checks, live for step 7
+#   MIGRATION_EXPECT_TAG  required release tag for live checks
 
 set -uo pipefail
 
-OLD_TAG=${MIGRATION_OLD_TAG:-v2.1.1}
-EXPECT_TAG=${MIGRATION_EXPECT_TAG:-v2.1.1}
-OLD_MARKETPLACE=khaentertainment-dev-skill
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 2
+OLD_TAG=${MIGRATION_OLD_TAG:-v2.1.4}
+EXPECT_TAG=${MIGRATION_EXPECT_TAG:-}
+MODE=${MIGRATION_NEW_SOURCE:-live}
 NEW_MARKETPLACE=kha-marketplace
-OLD_ID="dev-skill@$OLD_MARKETPLACE"
-NEW_ID="dev-skill@$NEW_MARKETPLACE"
+OLD_ID="dev-skill@$NEW_MARKETPLACE"
+NEW_ID="dev@$NEW_MARKETPLACE"
 SOURCE_URL=https://github.com/KHAEntertainment/showrunner.git
 CENTRAL=KHAEntertainment/marketplace
 
@@ -64,7 +62,7 @@ print("marketplaces", sorted(known or {}))
 print("scratch-path-leaked", leak_a or leak_b)
 PY
 }
-registry_before=$(registry_fingerprint)
+registry_before=$(registry_fingerprint) || exit 2
 
 pass() { printf '[%s] %s: PASS\n' "$1" "$2"; passed=$((passed + 1)); }
 fail() { printf '[%s] %s: FAIL - %s\n' "$1" "$2" "$3"; failed=$((failed + 1)); }
@@ -94,14 +92,12 @@ fresh_cfg() { # fresh_cfg <name>: new, empty, script-created config dir
     mkdir -p "$cfg"
 }
 
-# dev_skill_state: one "id enabled version installPath" line per dev-skill@* entry.
-# The scratch list can also show session-scoped plugins from the caller's
-# environment, so only the dev-skill@ prefix is considered.
+# Count both IDs across marketplaces to catch duplicate /dev providers.
 dev_skill_state() {
     cc plugin list --json | python3 -c '
 import json, sys
 for p in json.load(sys.stdin):
-    if p["id"].startswith("dev-skill@"):
+    if p["id"].startswith(("dev-skill@", "dev@")):
         print(p["id"], str(p["enabled"]).lower(), p["version"], p["installPath"])
 '
 }
@@ -135,45 +131,70 @@ assert_single_active() {
     read -r id enabled version path <<<"$state"
     expected_core=${EXPECT_TAG#v}
     core=${version%%+*}
-    check "$s" "exactly one dev-skill@ copy is installed (found $count)" test "$count" = 1
+    check "$s" "exactly one /dev provider is installed (found $count)" test "$count" = 1
     check "$s" "the copy is $NEW_ID (got ${id:-none})" test "$id" = "$NEW_ID"
     check "$s" "enabled state is $want (got ${enabled:-none})" test "$enabled" = "$want"
     check "$s" "installed version is $expected_core (got ${version:-none})" test "$core" = "$expected_core"
     check "$s" "entry point skills/dev/SKILL.md exists in the install" test -f "$path/skills/dev/SKILL.md"
-    check "$s" "plugin.json names the plugin dev-skill (namespace /dev-skill:dev)" \
-        python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1] + "/.claude-plugin/plugin.json"))["name"] == "dev-skill" else 1)' "$path"
-    check "$s" "installed skills/dev equals git archive $EXPECT_TAG" diff -r "$base/ref/skills/dev" "$path/skills/dev"
+    check "$s" "plugin.json names the plugin dev" \
+        python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1] + "/.claude-plugin/plugin.json"))["name"] == "dev" else 1)' "$path"
+    check "$s" "README skill installed" test -f "$path/skills/readme-authoring/SKILL.md"
+    check "$s" "both skills match $EXPECT_TAG" diff -r "$base/ref/skills" "$path/skills"
     check "$s" "only $NEW_MARKETPLACE is configured (got $(marketplace_names))" test "$(marketplace_names)" = "$NEW_MARKETPLACE"
-    check "$s" "settings.json holds no $OLD_MARKETPLACE key" settings_lacks "$OLD_MARKETPLACE"
+    check "$s" "settings.json holds no $OLD_ID key" settings_lacks "$OLD_ID"
 }
 
-# The documented migration (docs/install.md), in two halves so scenario B can
-# observe the duplicate state between them: install central, then carry a
-# disabled state over and retire the old copy and catalog.
-migrate_install() { cc plugin marketplace add "$CENTRAL" >/dev/null && cc plugin install "$NEW_ID" >/dev/null; }
-migrate_retire() { # migrate_retire <old enabled state recorded before switching>
-    if [[ $1 == false ]]; then cc plugin disable "$NEW_ID" >/dev/null || return 1; fi
-    cc plugin uninstall "$OLD_ID" >/dev/null || return 1
-    cc plugin marketplace remove "$OLD_MARKETPLACE" >/dev/null || return 1
-}
-
-seed_old_install() {
-    cc plugin marketplace add "$base/old-catalog" >/dev/null && cc plugin install "$OLD_ID" >/dev/null
-}
-
-printf '== Fixtures (old tag %s, expected central tag %s) ==\n' "$OLD_TAG" "$EXPECT_TAG"
-git clone --quiet --branch "$OLD_TAG" "$SOURCE_URL" "$base/old-catalog" 2>/dev/null \
-    || { printf 'NOT RUN: cannot clone %s at %s\n' "$SOURCE_URL" "$OLD_TAG" >&2; exit 2; }
-if ! python3 - "$base/old-catalog/.claude-plugin/marketplace.json" "$OLD_MARKETPLACE" <<'PY'
+# Keep the marketplace identity stable across the catalog update. The old and
+# new entries need not coexist in the published catalog.
+write_catalog() {
+    python3 - "$base/catalog/.claude-plugin/marketplace.json" "$1" "$2" <<'PY'
 import json, sys
-sys.exit(0 if json.load(open(sys.argv[1]))["name"] == sys.argv[2] else 1)
+path, name, source = sys.argv[1:]
+with open(path, "w") as out:
+    json.dump({"name": "kha-marketplace", "owner": {"name": "KHA Entertainment"},
+               "plugins": [{"name": name, "source": source, "description": "Migration fixture"}]}, out)
 PY
-then printf 'NOT RUN: %s does not carry the %s catalog\n' "$OLD_TAG" "$OLD_MARKETPLACE" >&2; exit 2; fi
-git clone --quiet --branch "$EXPECT_TAG" "$SOURCE_URL" "$base/ref-src" 2>/dev/null \
-    || { printf 'NOT RUN: cannot clone %s at %s\n' "$SOURCE_URL" "$EXPECT_TAG" >&2; exit 2; }
-mkdir -p "$base/ref"
-git -C "$base/ref-src" archive --format=tar "$EXPECT_TAG" | tar -x -C "$base/ref" \
-    || { printf 'NOT RUN: no reference payload for %s\n' "$EXPECT_TAG" >&2; exit 2; }
+}
+new_catalog() {
+    if [[ $MODE == local ]]; then
+        write_catalog dev ./new
+    else
+        cp "$base/live/.claude-plugin/marketplace.json" "$base/catalog/.claude-plugin/marketplace.json"
+    fi
+}
+migrate_install() {
+    new_catalog && cc plugin marketplace update "$NEW_MARKETPLACE" >/dev/null &&
+        cc plugin install "$NEW_ID" >/dev/null
+}
+migrate_retire() {
+    if [[ $1 == false ]]; then cc plugin disable "$NEW_ID" >/dev/null || return 1; fi
+    cc plugin uninstall "$OLD_ID" >/dev/null
+}
+seed_old_install() {
+    write_catalog dev-skill ./old && cc plugin marketplace add "$base/catalog" >/dev/null &&
+        cc plugin install "$OLD_ID" >/dev/null
+}
+
+mkdir -p "$base/catalog/.claude-plugin" "$base/catalog/old" "$base/ref" || exit 2
+git -C "$ROOT" archive "$OLD_TAG" | (cd "$base/catalog/old" && tar -x) ||
+    { printf 'NOT RUN: need local tag %s\n' "$OLD_TAG" >&2; exit 2; }
+case "$MODE" in
+    local)
+        git -C "$ROOT" archive HEAD | (cd "$base/ref" && tar -x) || exit 2
+        EXPECT_TAG=v$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$base/ref/.claude-plugin/plugin.json") || exit 2
+        cp -R "$base/ref" "$base/catalog/new" || exit 2
+        CENTRAL="$base/catalog"
+        new_catalog || exit 2
+        ;;
+    live)
+        [[ -n $EXPECT_TAG ]] || { printf 'Set MIGRATION_EXPECT_TAG to the published tag\n' >&2; exit 2; }
+        git clone --quiet --depth 1 --branch "$EXPECT_TAG" "$SOURCE_URL" "$base/ref-src" || exit 2
+        git -C "$base/ref-src" archive "$EXPECT_TAG" | (cd "$base/ref" && tar -x) || exit 2
+        git clone --quiet --depth 1 --branch main "https://github.com/$CENTRAL.git" "$base/live" || exit 2
+        ;;
+    *) printf 'MIGRATION_NEW_SOURCE must be local or live\n' >&2; exit 2 ;;
+esac
+printf '== Fixtures (%s, %s to %s) ==\n' "$MODE" "$OLD_TAG" "$EXPECT_TAG"
 
 printf '\n== Scenario A: clean install from the central catalog ==\n'
 fresh_cfg a
@@ -181,28 +202,28 @@ check A "marketplace add $CENTRAL" cc plugin marketplace add "$CENTRAL"
 check A "install $NEW_ID" cc plugin install "$NEW_ID"
 assert_single_active A true
 
-printf '\n== Scenario B: existing old-marketplace install (enabled), then migrate ==\n'
+printf '\n== Scenario B: existing dev-skill install (enabled), then migrate ==\n'
 fresh_cfg b
-check B "seeded the old install ($OLD_ID) from a local clone of $OLD_TAG" seed_old_install
+check B "seeded the old install ($OLD_ID) from $OLD_TAG" seed_old_install
 recorded=$(old_enabled_state)
 check B "old copy is enabled before migration" test "$recorded" = true
 check B "migration step: install $NEW_ID from the central catalog" migrate_install
 check B "before retiring the old copy, two enabled copies load (the duplicate case)" test "$(enabled_copies)" = 2
-check B "migration step: retire the old copy and catalog" migrate_retire "$recorded"
+check B "migration step: retire only the old copy" migrate_retire "$recorded"
 assert_single_active B true
 
 printf '\n== Scenario C: old copy disabled; the migration keeps it disabled ==\n'
 fresh_cfg c
-check C "seeded the old install ($OLD_ID) from a local clone of $OLD_TAG" seed_old_install
+check C "seeded the old install ($OLD_ID) from $OLD_TAG" seed_old_install
 check C "disabled the old copy" cc plugin disable "$OLD_ID"
 recorded=$(old_enabled_state)
 check C "old copy is disabled before migration" test "$recorded" = false
 check C "migration step: install $NEW_ID from the central catalog" migrate_install
-check C "migration step: retire the old copy and catalog" migrate_retire "$recorded"
+check C "migration step: retire only the old copy" migrate_retire "$recorded"
 assert_single_active C false
 
 printf '\n== Real configuration untouched ==\n'
-if [[ $(registry_fingerprint) == "$registry_before" ]]; then
+if registry_after=$(registry_fingerprint) && [[ "$registry_after" == "$registry_before" && $registry_after == *"scratch-path-leaked False" ]]; then
     pass R "real plugin and marketplace registrations unchanged"
 else
     fail R "real plugin and marketplace registrations unchanged" "fingerprint changed"

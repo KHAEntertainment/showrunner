@@ -884,11 +884,12 @@ README_SKILL_REQUIRED = (
 )
 
 
-def check_listed_skills(repo_root: Path, errors: list[str]) -> None:
+def check_listed_skills(repo_root: Path, errors: list[str], *, require_manifest: bool = False) -> None:
     plugin_json = repo_root / ".claude-plugin" / "plugin.json"
     if not plugin_json.is_file():
-        # A fixture or archive without the plugin manifest has nothing to
-        # discover; the dev skill is still validated by --skill-dir.
+        # Standalone dev fixtures have no plugin. A suite must have one.
+        if require_manifest or (repo_root / "skills/readme-authoring").exists():
+            fail(errors, "missing .claude-plugin/plugin.json for suite")
         return
     try:
         data = json.loads(plugin_json.read_text(encoding="utf-8"))
@@ -896,38 +897,30 @@ def check_listed_skills(repo_root: Path, errors: list[str]) -> None:
         fail(errors, f"cannot parse .claude-plugin/plugin.json: {exc}")
         return
 
+    if not isinstance(data, dict) or data.get("name") != "dev":
+        fail(errors, ".claude-plugin/plugin.json must name the dev plugin")
+        return
     listed = data.get("skills")
     if not isinstance(listed, list):
         fail(errors, ".claude-plugin/plugin.json `skills` is not a list")
         return
 
-    dev_dir = (repo_root / "skills" / "dev").resolve()
-    listed_dirs = {
-        (repo_root / entry).resolve()
-        for entry in listed
-        if isinstance(entry, str)
-    }
-
     skills_root = repo_root / "skills"
-    if skills_root.is_dir():
-        for child in sorted(p for p in skills_root.iterdir() if p.is_dir()):
-            if child.resolve() not in listed_dirs:
-                fail(
-                    errors,
-                    f"skills/{child.name}/ exists but is not listed in "
-                    ".claude-plugin/plugin.json",
-                )
-
+    listed_dirs = set()
     for entry in listed:
-        if not isinstance(entry, str):
-            fail(errors, f".claude-plugin/plugin.json skills entry is not a string: {entry!r}")
+        if not isinstance(entry, str) or not re.fullmatch(r"\./skills/[a-z0-9][a-z0-9-]*", entry):
+            fail(errors, f"invalid plugin skill path: {entry!r}")
             continue
-        skill_dir = (repo_root / entry).resolve()
-        if skill_dir == dev_dir:
-            continue  # validated by the --skill-dir checks above
-        if not skill_dir.is_dir():
+        if entry in listed_dirs:
+            fail(errors, f"duplicate plugin skill: {entry}")
+            continue
+        listed_dirs.add(entry)
+        skill_dir = repo_root / entry
+        if skill_dir.is_symlink() or not skill_dir.is_dir():
             fail(errors, f"listed skill is missing: {entry}")
             continue
+        if skill_dir.name == "dev":
+            continue  # main validates the dev entry and all its required files
         entry_file = skill_dir / "SKILL.md"
         if not entry_file.is_file():
             fail(errors, f"{entry} is missing SKILL.md")
@@ -943,21 +936,54 @@ def check_listed_skills(repo_root: Path, errors: list[str]) -> None:
         for field in ("name", "description"):
             if not parsed.get(field, "").strip():
                 fail(errors, f"{entry} SKILL.md frontmatter missing or empty: {field}")
-        if skill_dir.name == "readme":
+        if parsed.get("name") != skill_dir.name:
+            fail(errors, f"{entry} SKILL.md name must match directory {skill_dir.name}")
+        for markdown in sorted(skill_dir.rglob("*.md")):
+            label = str(markdown.relative_to(repo_root))
+            check_skill_markdown(skill_dir, markdown, label, errors)
+        if skill_dir.name == "readme-authoring":
             for relative in README_SKILL_REQUIRED:
                 if not (skill_dir / relative).is_file():
-                    fail(errors, f"skills/readme missing required file: {relative}")
+                    fail(errors, f"skills/readme-authoring missing required file: {relative}")
+
+    if skills_root.is_dir():
+        for child in sorted(p for p in skills_root.iterdir() if p.is_dir()):
+            if f"./skills/{child.name}" not in listed_dirs:
+                fail(errors, f"skills/{child.name}/ exists but is not listed in .claude-plugin/plugin.json")
+    for required in ("./skills/dev", "./skills/readme-authoring"):
+        if required not in listed_dirs:
+            fail(errors, f"required suite skill not listed: {required}")
+
+
+def check_skill_markdown(skill_dir: Path, markdown: Path, label: str, errors: list[str]) -> None:
+    content = markdown.read_text(encoding="utf-8")
+    if re.search(r"[\u3400-\u9fff]", content):
+        fail(errors, f"{label} contains Chinese text")
+    for ref in re.findall(r"\$\{CLAUDE_SKILL_DIR\}/([^`\s)'\"]+)", content):
+        if Path(ref).is_absolute() or ".." in Path(ref).parts or not (skill_dir / ref).is_file():
+            fail(errors, f"{label} references missing file: {ref}")
+    scan_home_paths(markdown, label, errors)
+
+
+def scan_home_paths(path: Path, label: str, errors: list[str]) -> None:
+    content = path.read_text(encoding="utf-8")
+    for pattern, description in HOME_PATH_PATTERNS:
+        match = pattern.search(content)
+        if match:
+            fail(errors, f"{label} contains a machine-specific absolute path ({description}): {match.group(0)}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument(
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--suite-root", type=Path, help="validate a staged manifest and skills together")
+    target.add_argument(
         "--skill-dir",
         type=Path,
         default=Path(__file__).resolve().parents[1] / "skills" / "dev",
     )
     args = parser.parse_args()
-    skill_dir = args.skill_dir.resolve()
+    skill_dir = (args.suite_root / "skills" / "dev" if args.suite_root else args.skill_dir).resolve()
     errors: list[str] = []
 
     # Anchored on this script's own location, not `--skill-dir`: every call
@@ -1012,27 +1038,11 @@ def main() -> int:
                     f"SKILL.md `when_to_use` must keep the explicit-intent trigger: {phrase}",
                 )
 
-    def scan_home_paths(path: Path, label: str) -> None:
-        content = path.read_text(encoding="utf-8")
-        for pattern, description in HOME_PATH_PATTERNS:
-            match = pattern.search(content)
-            if match:
-                fail(
-                    errors,
-                    f"{label} contains a machine-specific absolute path "
-                    f"({description}): {match.group(0)}",
-                )
-
     combined_parts: list[str] = []
     for markdown in sorted(skill_dir.rglob("*.md")):
         content = markdown.read_text(encoding="utf-8")
         combined_parts.append(content)
-        if re.search(r"[\u3400-\u9fff]", content):
-            fail(errors, f"{markdown.relative_to(skill_dir)} contains Chinese text")
-        for ref in re.findall(r"\$\{CLAUDE_SKILL_DIR\}/([^`\s)'\"]+)", content):
-            if not (skill_dir / ref).is_file():
-                fail(errors, f"{markdown.relative_to(skill_dir)} references missing file: {ref}")
-        scan_home_paths(markdown, str(markdown.relative_to(skill_dir)))
+        check_skill_markdown(skill_dir, markdown, str(markdown.relative_to(skill_dir)), errors)
 
     combined = "\n".join(combined_parts)
     forbidden = {
@@ -1071,15 +1081,15 @@ def main() -> int:
     except ValueError:
         validating_source_tree = False
 
-    if validating_source_tree:
+    if validating_source_tree and not args.suite_root:
         for extra_name in EXTRA_MARKDOWN_DIRS:
             extra_dir = repo_root / extra_name
             if not extra_dir.is_dir():
                 continue
             for markdown in sorted(extra_dir.rglob("*.md")):
-                scan_home_paths(markdown, str(markdown.relative_to(repo_root)))
+                scan_home_paths(markdown, str(markdown.relative_to(repo_root)), errors)
         for markdown in sorted(repo_root.glob("*.md")):
-            scan_home_paths(markdown, str(markdown.relative_to(repo_root)))
+            scan_home_paths(markdown, str(markdown.relative_to(repo_root)), errors)
 
     required_policy = (
         "Never write or modify implementation or test code directly",
@@ -2056,7 +2066,9 @@ def main() -> int:
     # that staged copy, so the sibling skills under `repo_root/skills/` are the
     # SOURCE checkout's, not the payload's, and an uncommitted deletion there
     # must not block installing a valid staged payload.
-    if validating_source_tree:
+    if args.suite_root:
+        check_listed_skills(args.suite_root, errors, require_manifest=True)
+    elif validating_source_tree:
         check_listed_skills(repo_root, errors)
 
     if errors:

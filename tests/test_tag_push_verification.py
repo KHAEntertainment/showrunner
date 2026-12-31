@@ -405,7 +405,7 @@ class ReleaseDocPinTests(unittest.TestCase):
 
     def test_step_3_tags_the_verified_commit_and_confirms_the_peeled_commit(self) -> None:
         step = self._step3()
-        self.assertIn('git tag -a vX.Y.Z -m "dev-skill X.Y.Z" "$sha"', step)
+        self.assertIn('git tag -a vX.Y.Z -m "dev X.Y.Z" "$sha"', step)
         self.assertIn("^{commit}", step)
         self.assertNotIn("v2.0.0", step, "step 3 must use vX.Y.Z placeholders, not a literal release")
 

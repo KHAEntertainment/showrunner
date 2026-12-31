@@ -337,7 +337,11 @@ def normalize_visibility(value: str | None) -> str:
 
 def readme_skill_present(readme_skill_dir: Path | None) -> bool:
     if readme_skill_dir is None:
-        readme_skill_dir = Path(__file__).resolve().parent.parent.parent / "readme"
+        skills = Path(__file__).resolve().parents[2]
+        return any(
+            (skills / name / "SKILL.md").is_file()
+            for name in ("readme-authoring", "dev-readme-authoring")
+        )
     return (Path(readme_skill_dir) / "SKILL.md").is_file()
 
 

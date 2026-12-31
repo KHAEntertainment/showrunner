@@ -31,7 +31,7 @@ class VersionSyncTests(unittest.TestCase):
                     skill_md if skill_md is not None else skill_text(skill), encoding="utf-8")
             if plugin_json is not False:
                 (root / ".claude-plugin" / "plugin.json").write_text(
-                    plugin_json if plugin_json is not None else json.dumps({"name": "dev-skill", "version": plugin}),
+                    plugin_json if plugin_json is not None else json.dumps({"name": "dev", "version": plugin}),
                     encoding="utf-8")
             if extra_catalog is not None:
                 (root / ".claude-plugin" / "marketplace.json").write_text(extra_catalog, encoding="utf-8")
@@ -88,7 +88,7 @@ class VersionSyncTests(unittest.TestCase):
         self.assertEqual(self.run_check(plugin_json='{"version": 2}').returncode, 1)
 
     def test_a_stray_catalog_is_ignored_even_when_it_disagrees(self):
-        stale = json.dumps({"plugins": [{"name": "dev-skill", "version": "0.0.1",
+        stale = json.dumps({"plugins": [{"name": "dev", "version": "0.0.1",
                                          "source": {"ref": "v0.0.1"}}]})
         self.assertEqual(self.run_check(extra_catalog=stale).returncode, 0)
 

@@ -1,5 +1,5 @@
 ---
-name: readme
+name: readme-authoring
 description: "Write, rewrite, review, or restructure a GitHub README (and the repo About line and docs split) so a stranger understands the project in one screen and can try it in minutes. Derives the register from the repo instead of imposing a fixed voice. Use when a task touches a README.md, a repo landing page, a project description, a getting-started or install section, or moving technical detail out of a README into docs, even for a README review or audit with no rewrite."
 ---
 

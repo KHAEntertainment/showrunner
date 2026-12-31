@@ -186,7 +186,22 @@ try {
     Assert-Path (Join-Path $fresh "skills\dev\agents\report-back.md")
     Assert-Path (Join-Path $fresh "skills\dev\agents\reviewer.md")
     Assert-Path (Join-Path $fresh "skills\dev\templates\DEV_STATE_TEMPLATE.md")
-    Pass "fresh install with path spaces"
+    foreach ($name in "dev", "dev-readme-authoring") {
+        $installed = (Resolve-Path -LiteralPath (Join-Path $fresh "skills\$name")).ProviderPath
+        Assert-Stamped $installed
+        if ((Get-LinkTarget (Join-Path $suiteHome ".agents\skills\$name")) -ne $installed) {
+            throw "Wrong discovery link for $name"
+        }
+    }
+    & $installer -ConfigDir $fresh -DryRun -Uninstall | Out-Null
+    Assert-Path (Join-Path $fresh "skills\dev-readme-authoring\SKILL.md")
+    Assert-Path (Join-Path $fresh "skills\dev\SKILL.md")
+    & $installer -ConfigDir $fresh -Uninstall | Out-Null
+    foreach ($name in "dev", "dev-readme-authoring") {
+        Assert-Absent (Join-Path $fresh "skills\$name")
+        if (Get-LinkTarget (Join-Path $suiteHome ".agents\skills\$name")) { throw "Dangling link for $name" }
+    }
+    Pass "suite install with path spaces, per-skill stamps, discovery and uninstall"
 
     $dry = Join-Path $testRoot "dry run"
     & $installer -ConfigDir $dry -DryRun | Out-Null
@@ -240,6 +255,7 @@ try {
     Assert-Path (Join-Path $isoLegacyConfig "commands\dev.md")
     Assert-Path (Join-Path $isoLegacyConfig "commands\dev\phase.md")
     Assert-Absent (Join-Path $isoLegacyConfig "backups")
+    Assert-Absent (Join-Path $testRoot "isolated legacy target\dev-readme-authoring")
     Pass "explicit -Target does not migrate legacy commands"
 
     # Symlink targets are refused without changing the link destination
@@ -313,6 +329,8 @@ try {
     Pass "installer refusals report their documented message and change nothing"
 
     $rollback = Join-Path $testRoot "rollback config"
+    New-Item -ItemType Directory -Force -Path (Join-Path $rollback "skills\dev-readme-authoring") | Out-Null
+    Set-Content -Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt") -Value "old companion"
     New-Item -ItemType Directory -Force -Path (Join-Path $rollback "skills\dev") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $rollback "commands\dev") | Out-Null
     Set-Content -Path (Join-Path $rollback "skills\dev\old.txt") -Value "old skill"
@@ -326,6 +344,7 @@ try {
     Assert-Path (Join-Path $rollback "skills\dev\old.txt")
     Assert-Path (Join-Path $rollback "commands\dev.md")
     Assert-Path (Join-Path $rollback "commands\dev\old-phase.md")
+    Assert-Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt")
     Pass "rollback after backup"
 
     # Dirty checkout: uncommitted edits to tracked files and ignored/untracked
@@ -489,10 +508,12 @@ try {
     $dirtyDeletionSource = Join-Path $testRoot "dirty-deletion-source"
     New-Item -ItemType Directory -Force -Path $dirtyDeletionSource | Out-Null
     Copy-Item (Join-Path $repo "*") $dirtyDeletionSource -Recurse -Force
+    Remove-Item (Join-Path $dirtyDeletionSource "skills\readme-authoring\scripts\readme_check.py")
     Remove-Item (Join-Path $dirtyDeletionSource "skills\dev\phases\phase5.md")
     $dirtyDeletionTarget = Join-Path $testRoot "dirty-deletion target"
     & (Join-Path $dirtyDeletionSource "install.ps1") -ConfigDir $dirtyDeletionTarget -Lang en | Out-Null
     Assert-Path (Join-Path $dirtyDeletionTarget "skills\dev\phases\phase5.md")
+    Assert-Path (Join-Path $dirtyDeletionTarget "skills\dev-readme-authoring\scripts\readme_check.py")
     Pass "uncommitted deletion of a tracked file does not block installing the committed tree"
 
     # The other side of that fix: a file *actually* missing from the
@@ -547,6 +568,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $archiveFailSource "skills\dev") | Out-Null
     Copy-Item -LiteralPath $installer -Destination (Join-Path $archiveFailSource "install.ps1")
     Set-Content -Path (Join-Path $archiveFailSource "skills\dev\SKILL.md") -Value "# payload for the archive-failure case"
+    Copy-Item -LiteralPath (Join-Path $repo ".claude-plugin") -Destination $archiveFailSource -Recurse -Force
     & git init --quiet -- $archiveFailSource
     & git -C $archiveFailSource add -A
     & git -c user.name=test -c user.email=test@example.com `
@@ -845,6 +867,8 @@ try {
     New-TestLink $optoutKeptLink $optoutOther
     Invoke-InstallerText @{ ConfigDir = (Join-Path $testRoot "optout kept config"); NoAgentsLink = $true } | Out-Null
     if ((Get-LinkTarget $optoutKeptLink) -ne $optoutOther) { throw "-NoAgentsLink touched an existing link" }
+    Assert-Path (Join-Path $testRoot "optout config\skills\dev-readme-authoring\SKILL.md")
+    Assert-Absent (Join-Path $optoutHome ".agents\skills\dev-readme-authoring")
     Pass "-NoAgentsLink creates and touches nothing"
 
     # Link: an explicit -Target is an isolated install; a dry run never links.
