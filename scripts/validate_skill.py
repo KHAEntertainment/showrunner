@@ -955,18 +955,18 @@ def check_listed_skills(repo_root: Path, errors: list[str], *, require_manifest:
             fail(errors, f"required suite skill not listed: {required}")
 
 
-def check_skill_markdown(skill_dir: Path, markdown: Path, label: str, errors: list[str]) -> None:
+def check_skill_markdown(skill_dir: Path, markdown: Path, label: str, errors: list[str]) -> str:
     content = markdown.read_text(encoding="utf-8")
     if re.search(r"[\u3400-\u9fff]", content):
         fail(errors, f"{label} contains Chinese text")
     for ref in re.findall(r"\$\{CLAUDE_SKILL_DIR\}/([^`\s)'\"]+)", content):
         if Path(ref).is_absolute() or ".." in Path(ref).parts or not (skill_dir / ref).is_file():
             fail(errors, f"{label} references missing file: {ref}")
-    scan_home_paths(markdown, label, errors)
+    scan_home_paths(content, label, errors)
+    return content
 
 
-def scan_home_paths(path: Path, label: str, errors: list[str]) -> None:
-    content = path.read_text(encoding="utf-8")
+def scan_home_paths(content: str, label: str, errors: list[str]) -> None:
     for pattern, description in HOME_PATH_PATTERNS:
         match = pattern.search(content)
         if match:
@@ -1040,9 +1040,8 @@ def main() -> int:
 
     combined_parts: list[str] = []
     for markdown in sorted(skill_dir.rglob("*.md")):
-        content = markdown.read_text(encoding="utf-8")
-        combined_parts.append(content)
-        check_skill_markdown(skill_dir, markdown, str(markdown.relative_to(skill_dir)), errors)
+        label = str(markdown.relative_to(skill_dir))
+        combined_parts.append(check_skill_markdown(skill_dir, markdown, label, errors))
 
     combined = "\n".join(combined_parts)
     forbidden = {
@@ -1087,9 +1086,9 @@ def main() -> int:
             if not extra_dir.is_dir():
                 continue
             for markdown in sorted(extra_dir.rglob("*.md")):
-                scan_home_paths(markdown, str(markdown.relative_to(repo_root)), errors)
+                scan_home_paths(markdown.read_text(encoding="utf-8"), str(markdown.relative_to(repo_root)), errors)
         for markdown in sorted(repo_root.glob("*.md")):
-            scan_home_paths(markdown, str(markdown.relative_to(repo_root)), errors)
+            scan_home_paths(markdown.read_text(encoding="utf-8"), str(markdown.relative_to(repo_root)), errors)
 
     required_policy = (
         "Never write or modify implementation or test code directly",

@@ -104,7 +104,7 @@ usage() {
     '' \
     'The installed copy has its ${CLAUDE_SKILL_DIR} references replaced by its absolute path,' \
     'so harnesses other than Claude Code can resolve them.' \
-    'A default install also links $HOME/.agents/skills/dev to the installed Skill so Codex and' \
+    'A default install links both skills under $HOME/.agents/skills so Codex and' \
     'other harnesses discover the same copy. An existing real directory, file, or link to another' \
     'existing directory at that path is reported and left untouched; a link whose target no longer' \
     'exists is replaced. That guarantee assumes nothing else writes to that path during the install.' \
@@ -112,7 +112,7 @@ usage() {
     'path is refused. The link path is checked whenever link creation is enabled: a default install,' \
     'dry runs included, but not with --no-agents-link or an explicit --target. A relative --target' \
     'also checks the working directory. HOME is not checked on its own.' \
-    '--no-agents-link  do not create or touch that link.'
+    '--no-agents-link  do not create or touch either link.'
 }
 
 while (($#)); do
@@ -297,6 +297,7 @@ fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 BACKUP_DIR="$CONFIG_DIR/backups/dev/$STAMP"
 STAGE_DIR="$TARGET_PARENT/.dev-stage-$STAMP"
+STAGE_CREATED=0
 BACKED_UP=()
 OWNED_LINKS=()
 HAD_LEGACY_FILE=0
@@ -308,7 +309,7 @@ rollback() {
   local status=$?
   if ((SUCCESS)); then return; fi
   printf 'Install failed; rolling back.\n' >&2
-  if [[ -d "$STAGE_DIR" ]]; then rm -rf -- "$STAGE_DIR"; fi
+  if ((STAGE_CREATED)) && [[ -d "$STAGE_DIR" ]]; then rm -rf -- "$STAGE_DIR"; fi
   for skill in ${INSTALLED_NEW[@]+"${INSTALLED_NEW[@]}"}; do
     skill_paths "$skill"
     if [[ -d "$DEST" && ! -L "$DEST" ]]; then rm -rf -- "$DEST"; fi
@@ -366,6 +367,7 @@ PY
 PARENT_ABS="$(cd -- "$TARGET_PARENT" && pwd)"
 if ((!UNINSTALL)); then
   mkdir -- "$STAGE_DIR"
+  STAGE_CREATED=1
   export_payload "$STAGE_DIR"
   for skill in "${SKILLS[@]}"; do
     skill_paths "$skill"
@@ -411,6 +413,7 @@ if ((!UNINSTALL)); then
     INSTALLED_NEW+=("$skill")
   done
   rm -rf -- "$STAGE_DIR"
+  STAGE_CREATED=0
 fi
 
 if [[ "${DEV_INSTALL_FAIL_AT:-}" == "after-install" ]]; then

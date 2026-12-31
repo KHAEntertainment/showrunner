@@ -7,7 +7,7 @@ Installs dev and dev-readme-authoring. Each installed copy has its
 ${CLAUDE_SKILL_DIR} references replaced by its absolute path, so harnesses other
 than Claude Code can resolve them.
 
-A default install also links "$env:USERPROFILE\.agents\skills\dev" to the
+A default install links both skills under "$env:USERPROFILE\.agents\skills" to the
 installed Skill (a junction on Windows, a symbolic link elsewhere) so Codex and
 other harnesses discover the same copy. An existing real directory, file, or
 link to another existing directory at that path is reported and left untouched;
@@ -40,7 +40,7 @@ Back up and remove legacy commands\dev.md and commands\dev.
 Leave legacy commands in place.
 
 .PARAMETER NoAgentsLink
-Do not create or touch the "$env:USERPROFILE\.agents\skills\dev" Codex discovery link.
+Do not create or touch either Codex discovery link.
 
 .PARAMETER Uninstall
 Move the selected skills to backup and remove their matching discovery links.
@@ -351,6 +351,7 @@ if ($DryRun) {
 $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssfffffffZ") + "-$PID"
 $backup = Join-Path $ConfigDir "backups\dev\$stamp"
 $stage = Join-Path $targetParent ".dev-stage-$stamp"
+$stageCreated = $false
 $backedUp = @()
 $ownedLinks = @()
 $hadLegacyFile = $false
@@ -380,7 +381,6 @@ function Set-SkillStamp([string]$Root, [string]$targetAbs) {
         $stampedCount++
     }
     Write-Host "Stamped $stampedCount files with $targetAbs"
-
 }
 
 try {
@@ -388,6 +388,7 @@ try {
     $parentAbs = (Resolve-Path -LiteralPath $targetParent).ProviderPath
     if (-not $Uninstall) {
         New-Item -ItemType Directory -Path $stage | Out-Null
+        $stageCreated = $true
         Export-ValidatedPayload $stage
         foreach ($skill in $skills) {
             $absolute = Join-Path $parentAbs (Split-Path $skill.Destination -Leaf)
@@ -433,12 +434,13 @@ try {
             $installedNew += $skill
         }
         Remove-Item -LiteralPath $stage -Recurse -Force
+        $stageCreated = $false
     }
     if ($env:DEV_INSTALL_FAIL_AT -eq "after-install") { throw "Injected failure after install." }
 }
 catch {
     Write-Warning "Install failed; rolling back: $_"
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    if ($stageCreated -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force }
     foreach ($skill in $installedNew) { Remove-Item -LiteralPath $skill.Destination -Recurse -Force }
     foreach ($skill in $backedUp) {
         Move-Item -LiteralPath (Join-Path $backup $skill.Backup) -Destination $skill.Destination

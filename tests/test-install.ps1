@@ -336,16 +336,18 @@ try {
     Set-Content -Path (Join-Path $rollback "skills\dev\old.txt") -Value "old skill"
     Set-Content -Path (Join-Path $rollback "commands\dev.md") -Value "legacy entry"
     Set-Content -Path (Join-Path $rollback "commands\dev\old-phase.md") -Value "legacy phase"
-    $env:DEV_INSTALL_FAIL_AT = "after-backup"
-    $failed = $false
-    try { & $installer -ConfigDir $rollback | Out-Null } catch { $failed = $true }
-    Remove-Item Env:DEV_INSTALL_FAIL_AT -ErrorAction SilentlyContinue
-    if (-not $failed) { throw "Injected failure unexpectedly succeeded" }
-    Assert-Path (Join-Path $rollback "skills\dev\old.txt")
-    Assert-Path (Join-Path $rollback "commands\dev.md")
-    Assert-Path (Join-Path $rollback "commands\dev\old-phase.md")
-    Assert-Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt")
-    Pass "rollback after backup"
+    foreach ($fault in "after-backup", "after-install") {
+        $env:DEV_INSTALL_FAIL_AT = $fault
+        $failed = $false
+        try { & $installer -ConfigDir $rollback | Out-Null } catch { $failed = $true }
+        Remove-Item Env:DEV_INSTALL_FAIL_AT -ErrorAction SilentlyContinue
+        if (-not $failed) { throw "Injected failure unexpectedly succeeded" }
+        Assert-Path (Join-Path $rollback "skills\dev\old.txt")
+        Assert-Path (Join-Path $rollback "commands\dev.md")
+        Assert-Path (Join-Path $rollback "commands\dev\old-phase.md")
+        Assert-Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt")
+    }
+    Pass "rollback restores both skills after backup and after install"
 
     # Dirty checkout: uncommitted edits to tracked files and ignored/untracked
     # files under skills/dev must not ship (Issue #44).

@@ -130,7 +130,7 @@ expect_file "$fresh/skills/dev/agents/report-back.md"
 expect_file "$fresh/skills/dev/agents/reviewer.md"
 expect_file "$fresh/skills/dev/templates/DEV_STATE_TEMPLATE.md"
 for name in dev dev-readme-authoring; do
-  check_stamped_tree "$fresh/skills/$name"
+  check_stamped_tree "$(cd -- "$fresh/skills" && pwd)/$name"
   [[ "$HOME/.agents/skills/$name" -ef "$fresh/skills/$name" ]] || fail "wrong link: $name"
 done
 bash "$INSTALLER" --config-dir "$fresh" --uninstall --dry-run >/dev/null
@@ -211,12 +211,14 @@ mkdir -p "$rollback/skills/dev" "$rollback/commands/dev"
 printf 'old skill\n' >"$rollback/skills/dev/old.txt"
 printf 'legacy entry\n' >"$rollback/commands/dev.md"
 printf 'legacy phase\n' >"$rollback/commands/dev/old-phase.md"
-if DEV_INSTALL_FAIL_AT=after-backup bash "$INSTALLER" --config-dir "$rollback" >/dev/null 2>&1; then fail "injected failure unexpectedly succeeded"; fi
-expect_file "$rollback/skills/dev/old.txt"
-expect_file "$rollback/skills/dev-readme-authoring/old.txt"
-expect_file "$rollback/commands/dev.md"
-expect_file "$rollback/commands/dev/old-phase.md"
-pass "rollback after backup"
+for fault in after-backup after-install; do
+  if DEV_INSTALL_FAIL_AT="$fault" bash "$INSTALLER" --config-dir "$rollback" >/dev/null 2>&1; then fail "injected failure unexpectedly succeeded"; fi
+  expect_file "$rollback/skills/dev/old.txt"
+  expect_file "$rollback/skills/dev-readme-authoring/old.txt"
+  expect_file "$rollback/commands/dev.md"
+  expect_file "$rollback/commands/dev/old-phase.md"
+done
+pass "rollback restores both skills after backup and after install"
 
 # Symlink targets are refused without changing the link destination.
 symlink_case="$TEST_ROOT/symlink case"
