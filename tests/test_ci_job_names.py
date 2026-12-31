@@ -3,13 +3,15 @@
 Covers Issue #259:
 - Reads the check-ownership table in PROJECT_CONTEXT.md (Verification Gate
   section) and extracts every backticked job name cited after "job"/"jobs"
-  across every column of its data rows, ignoring "job"/"jobs" words inside
-  inline code spans.
+  (including "job:"/"jobs:") across every column of its data rows, ignoring
+  "job"/"jobs" words inside inline code spans.
 - Extracts job-level `name:` entries (4-space indentation under `jobs:`) from
   `.github/workflows/*.yml` using the standard library only.
-- Compares matrix job names (`${{ matrix.* }}` / `${{ matrix[...] }}`) on
-  their non-empty fixed prefix before the expression; non-matrix expressions
-  require an exact match.
+- Compares job names on their non-empty fixed prefix before the first
+  expression only when every `${{ ... }}` substitution is a direct
+  `matrix.*` / `matrix[...]` reference (no stray/malformed markers);
+  non-matrix, mixed, and malformed expressions require an exact match.
+  Suffixes and actual matrix expansion are intentionally not checked.
 - Fails non-vacuously if the table, citations, or workflow job names are absent.
 """
 
@@ -26,10 +28,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SECTION_HEADING_RE = re.compile(r"^##\s+Verification Gate\s*$", re.MULTILINE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
 SEPARATOR_ROW_RE = re.compile(r"^[\s|:-]+$")
-# Prose (outside backticks) ending with "job"/"jobs" immediately introduces a
-# backticked job name; consecutive names may be separated by commas and/or
-# "and"/"or".
-JOB_PREFIX_RE = re.compile(r"\bjobs?\s+$", re.IGNORECASE)
+# Prose (outside backticks) ending with "job"/"jobs" (or "job:"/"jobs:")
+# immediately introduces a backticked job name; consecutive names may be
+# separated by commas and/or "and"/"or".
+JOB_PREFIX_RE = re.compile(r"\bjobs?(?::\s*|\s+)$", re.IGNORECASE)
 JOB_LIST_SEP_RE = re.compile(
     r"^\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)$",
     re.IGNORECASE,
@@ -160,11 +162,23 @@ def extract_workflow_job_names(workflows_dir: Path) -> list[str]:
 
 
 def job_name_matches(cited: str, defined: str) -> bool:
-    first_expr = EXPR_RE.search(defined)
-    if first_expr is not None:
-        if not MATRIX_EXPR_RE.match(first_expr.group(0)):
+    """Match a cited job name against a workflow job `name:`.
+
+    Prefix matching applies only when every `${{ ... }}` expression in
+    `defined` is a direct `matrix.*` / `matrix[...]` reference (with balanced
+    markers) and the prefix before the first expression is non-empty. Suffixes
+    and actual matrix expansion are intentionally not checked (out of scope
+    for Issue #259).
+    """
+    expressions = list(EXPR_RE.finditer(defined))
+    if expressions:
+        if (
+            len(expressions) != defined.count("${{")
+            or len(expressions) != defined.count("}}")
+            or not all(MATRIX_EXPR_RE.match(expr.group(0)) for expr in expressions)
+        ):
             return cited == defined
-        prefix = defined[: first_expr.start()]
+        prefix = defined[: expressions[0].start()]
         return bool(prefix) and cited.startswith(prefix)
     return cited == defined
 
@@ -306,6 +320,30 @@ class CiJobNamesTests(unittest.TestCase):
         self.assertFalse(
             job_name_matches("Skill validation", "Skill ${{ matrix.os")
         )
+        self.assertFalse(
+            job_name_matches(
+                "Skill validation",
+                "Skill ${{ matrix.os }} (${{ github.event_name }})",
+            )
+        )
+        self.assertFalse(
+            job_name_matches(
+                "Skill validation",
+                "Skill ${{ github.event_name }} (${{ matrix.os }})",
+            )
+        )
+        self.assertFalse(
+            job_name_matches("Skill validation", "Skill ${{ matrix.os }} ${{ unclosed")
+        )
+        self.assertFalse(
+            job_name_matches("Skill validation", "Skill ${{ matrix.os }} }}")
+        )
+        self.assertTrue(
+            job_name_matches(
+                "Skill linux (amd64)",
+                "Skill ${{ matrix.os }} (${{ matrix.arch }})",
+            )
+        )
         self.assertTrue(
             job_name_matches("Skill ubuntu", "Skill ${{ matrix['os'] }}")
         )
@@ -323,6 +361,7 @@ class CiJobNamesTests(unittest.TestCase):
                         "| Gate commands | Executor (owner) | Evidence consumers cite |",
                         "| --- | --- | --- |",
                         "| `cmd` | CI workflow, job `Skill validation` | run |",
+                        "| `mix` | CI workflow, job `Mixed check` | run |",
                     ]
                 )
                 + "\n",
@@ -333,6 +372,8 @@ class CiJobNamesTests(unittest.TestCase):
                             "jobs:",
                             "  skill:",
                             "    name: Skill ${{ github.event_name }}",
+                            "  mixed:",
+                            "    name: Mixed ${{ matrix.os }} (${{ github.event_name }})",
                         ]
                     )
                     + "\n"
@@ -342,7 +383,11 @@ class CiJobNamesTests(unittest.TestCase):
             with self.assertRaises(AssertionError) as ctx:
                 self._assert_ownership_table_jobs_exist(root)
 
-            self.assertIn("Skill validation", str(ctx.exception))
+            reported_missing = [
+                line.removeprefix("  - ")
+                for line in str(ctx.exception).splitlines()[1:]
+            ]
+            self.assertEqual(reported_missing, ["Skill validation", "Mixed check"])
 
     def test_multiple_jobs_and_citations_ignore_other_inline_code(self) -> None:
         markdown = "\n".join(
@@ -354,7 +399,8 @@ class CiJobNamesTests(unittest.TestCase):
                 "| Gate commands | Executor (owner) | Evidence consumers cite |",
                 "| --- | --- | --- |",
                 "| `cmd` with job `Gate column job` | PR CI: flag `ignored-flag`; jobs `Alpha`, `Beta`, and `Gamma` or `Delta`; tag `vX.Y.Z`; Release Gate: job `Epsilon`; label `run-installer-tests` | run `ignored-cite`, job `Evidence column job` |",
-                "| `check job` `code-job-arg` and `run job ` `code-job-space` | The `job` runner uses `not-a-job` | run |",
+                "| `check job` `code-job-arg` and `run job ` `code-job-space` | The `job` runner uses `not-a-job`; `job:` `code-colon-arg`; `jobs:` `code-colons-arg` | run |",
+                "| `colon` | job: `Alpha` and job: `Colon single missing`; jobs: `Beta`, `Colon list missing` | job: see `ignored-after-colon` |",
             ]
         ) + "\n"
 
@@ -366,9 +412,13 @@ class CiJobNamesTests(unittest.TestCase):
             "Delta",
             "Epsilon",
             "Evidence column job",
+            "Alpha",
+            "Colon single missing",
+            "Beta",
+            "Colon list missing",
         ]
         extracted = extract_cited_job_names(markdown)
-        self.assertEqual(len(extracted), 7)
+        self.assertEqual(len(extracted), 11)
         self.assertEqual(extracted, expected)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -398,19 +448,22 @@ class CiJobNamesTests(unittest.TestCase):
             with self.assertRaises(AssertionError) as ctx:
                 self._assert_ownership_table_jobs_exist(root)
 
-            message = str(ctx.exception)
-            for missing_name in ("Gate column job", "Epsilon", "Evidence column job"):
-                self.assertIn(missing_name, message)
-            for ignored in (
-                "ignored-flag",
-                "vX.Y.Z",
-                "run-installer-tests",
-                "ignored-cite",
-                "code-job-arg",
-                "code-job-space",
-                "not-a-job",
-            ):
-                self.assertNotIn(ignored, message)
+            # Pin the complete missing set so breaking quote unwrapping on
+            # "Beta" or 'Gamma' (or leaking ignored code spans) fails here.
+            reported_missing = [
+                line.removeprefix("  - ")
+                for line in str(ctx.exception).splitlines()[1:]
+            ]
+            self.assertEqual(
+                reported_missing,
+                [
+                    "Gate column job",
+                    "Epsilon",
+                    "Evidence column job",
+                    "Colon single missing",
+                    "Colon list missing",
+                ],
+            )
 
     def test_synchronized_renamed_table_and_workflows_pass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
