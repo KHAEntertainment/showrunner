@@ -15,9 +15,13 @@ Every way to install, update, and invoke `/dev`. For the short version, see the
 
 ## Plugin install (recommended)
 
+Use these commands once the central catalog lists `dev`. The v2.1.4
+entry still uses `dev-skill`. For a pre-release check, use the
+[manual installer](#manual-installation) from this checkout.
+
 ```bash
 claude plugin marketplace add KHAEntertainment/marketplace
-claude plugin install dev-skill@kha-marketplace
+claude plugin install dev@kha-marketplace
 ```
 
 Restart Claude Code, then invoke:
@@ -27,7 +31,7 @@ Restart Claude Code, then invoke:
 ```
 
 Plain `/dev` needs Claude Code 2.1.265 or later. The plugin also answers to its
-full name, `/dev-skill:dev`: use that on older Claude Code versions, or when
+full name, `/dev:dev`: use that on older Claude Code versions, or when
 another `/dev` command is installed, for example a manual install (see
 [Running both at once](#running-both-at-once)).
 
@@ -35,7 +39,7 @@ That is the whole plugin install. To update the plugin later:
 
 ```bash
 claude plugin marketplace update kha-marketplace   # refresh the catalog
-claude plugin update dev-skill@kha-marketplace     # update the installed plugin
+claude plugin update dev@kha-marketplace     # update the installed plugin
 ```
 
 Both steps are needed — refreshing the catalog does not update an installed
@@ -43,7 +47,7 @@ plugin. Restart Claude Code afterwards to apply the update.
 
 All of these commands are also available inside a session as `/plugin …`.
 
-> `dev-skill` is listed in the central KHA Entertainment catalog,
+> The `dev` entry belongs in the central KHA Entertainment catalog,
 > [`KHAEntertainment/marketplace`](https://github.com/KHAEntertainment/marketplace)
 > (catalog name `kha-marketplace`), next to the other KHA plugins. The entry
 > pins a release tag, so the plugin resolves only from a tagged release and
@@ -52,54 +56,36 @@ All of these commands are also available inside a session as `/plugin …`.
 
 No SSH key is required — the marketplace entry fetches over HTTPS.
 
-### Migrating from `dev-skill@khaentertainment-dev-skill`
+### Migrate to the dev suite
 
-Up to v2.1.1 this repository hosted its own catalog, installed as
-`dev-skill@khaentertainment-dev-skill`. That catalog is retired. Once it is
-gone from `main`, `claude plugin marketplace update khaentertainment-dev-skill`
-can no longer find it, so an old install **stops tracking releases** and stays
-on the version it has. Switch to the central catalog. Adding the central
-marketplace without removing the old one loads two copies of the same plugin,
-both answering `/dev-skill:dev` (and `/dev` on Claude Code 2.1.265 or later), so
-retire the old one in the same sitting.
-A GitHub redirect does not carry your install across; the plugin ID is
-different.
+The plugin ID changed. Updating the old plugin alone leaves it on the old
+release. Keep the same scope throughout (add `--scope project` or
+`--scope local` to the plugin commands if that was your original scope).
 
-1. **Record whether the old copy is enabled.** The new copy always installs
-   enabled, so you must carry a disabled state over yourself:
+1. Run `claude plugin list --json` and record the `enabled` value for
+   `dev-skill@kha-marketplace`.
+2. Refresh the catalog and install the new ID. If installation fails, keep the
+   old copy and check whether the catalog has published the new name.
 
    ```bash
-   claude plugin list --json    # find dev-skill@khaentertainment-dev-skill and read "enabled"
+   claude plugin marketplace update kha-marketplace
+   claude plugin install dev@kha-marketplace
    ```
 
-2. **Install from the central catalog:**
+3. If the old copy was disabled, run `claude plugin disable dev@kha-marketplace`.
+4. Run `claude plugin uninstall dev-skill@kha-marketplace`. Keep the
+   `kha-marketplace` catalog. Until you remove the old copy both plugins can
+   supply `/dev`.
+5. Run `claude plugin list --json` again. Check for one `dev@kha-marketplace`
+   entry with the original enabled state and no remaining `dev-skill` copy.
+   Restart Claude Code. When enabled, try `/dev` and `/dev:readme-authoring`
+   (formerly `/dev-skill:readme`).
 
-   ```bash
-   claude plugin marketplace add KHAEntertainment/marketplace
-   claude plugin install dev-skill@kha-marketplace
-   ```
-
-3. **If step 1 showed `"enabled": false`, disable the new copy too:**
-
-   ```bash
-   claude plugin disable dev-skill@kha-marketplace
-   ```
-
-4. **Retire the old copy and its catalog:**
-
-   ```bash
-   claude plugin uninstall dev-skill@khaentertainment-dev-skill
-   claude plugin marketplace remove khaentertainment-dev-skill
-   ```
-
-5. **Check, then restart Claude Code.** `claude plugin list` should show
-   exactly one `dev-skill` entry, `dev-skill@kha-marketplace`.
-
-These commands act on user scope. If you installed the old copy with
-`--scope project` or `--scope local`, repeat steps 2 to 4 with the same
-`--scope` (and read the enabled state for that scope in step 1). The
-migration is exercised end to end, in a throwaway `CLAUDE_CONFIG_DIR` and never
-your real configuration, by `tests/migration-scratch.sh`.
+**Legacy catalog through v2.1.1.** If your old ID is
+`dev-skill@khaentertainment-dev-skill`, use that ID in steps 1 and 4.
+If needed, run `claude plugin marketplace add KHAEntertainment/marketplace`
+before step 2. After uninstalling the old ID, remove only its retired catalog
+with `claude plugin marketplace remove khaentertainment-dev-skill`.
 
 Need an air-gapped machine, an isolated evaluation target, or a lead on Codex
 or OpenCode? See [Manual installation](#manual-installation).
@@ -113,7 +99,7 @@ Type it yourself at any time:
 ```
 
 On Claude Code older than 2.1.265, a plugin install needs the full name,
-`/dev-skill:dev`.
+`/dev:dev`. For README work, invoke `/dev:readme-authoring`.
 
 The Skill is also model-invocable, so an explicit request survives the
 plan-to-implementation transition. If you say during planning that you want the
@@ -141,26 +127,23 @@ when the lead will run from Codex or OpenCode (see
 
 Run every command in this section from the root of a clone of this repository.
 
-> `install.sh` and `install.ps1` install only `skills/dev`. The `readme` skill
-> (`skills/readme/`) is not part of the manual install; it ships through the
-> plugin only, starting in v2.1.4.
+Both installers copy the complete suite from one commit (or from an extracted
+release archive). Each folder gets its own absolute `${CLAUDE_SKILL_DIR}`
+replacement so the README skill can run its own `scripts/readme_check.py`.
+
+| Plugin command | Manual directory | Discovery link |
+| --- | --- | --- |
+| `/dev` or `/dev:dev` | `~/.claude/skills/dev` | `~/.agents/skills/dev` |
+| `/dev:readme-authoring` | `~/.claude/skills/dev-readme-authoring` | `~/.agents/skills/dev-readme-authoring` |
 
 ### Running both at once
 
-The plugin and a manual install can coexist. Bare `/dev` then runs the manual
-install, because a local skill takes the short name, and the plugin stays
-reachable as `/dev-skill:dev`. They are two independent copies and will drift apart as
-one is updated and the other is not. Pick one as your working path; if you
-switch to the plugin, move the old Skill aside into the same backup location the
-installer uses:
-
-```bash
-mkdir -p ~/.claude/backups/dev
-mv ~/.claude/skills/dev ~/.claude/backups/dev/manual-$(date -u +%Y%m%dT%H%M%SZ)
-```
-
-This is the same `~/.claude/backups/dev/` directory the installer writes to, so
-the restore instructions below apply unchanged.
+When both copies are installed, the manual command takes `/dev`. Use
+`/dev:dev` to select the plugin. The two copies update independently.
+To switch to the plugin, preview `./install.sh --uninstall --dry-run`, then
+run `./install.sh --uninstall` (PowerShell `.\install.ps1 -Uninstall`).
+This moves the manual skills into timestamped backups and removes matching
+discovery links. It leaves other links and legacy commands alone.
 
 ### Validate before installing
 
@@ -181,6 +164,11 @@ Use an explicit target while another Claude Code session is active or while eval
 ./install.sh --target "/tmp/claude-dev-test/skills/dev"
 ```
 
+`--target` or `-Target` selects **dev only**, leaves siblings alone and skips
+both discovery links, including on uninstall. For an isolated **full suite**,
+use `./install.sh --config-dir /tmp/claude-dev-test --no-agents-link` or
+`.\install.ps1 -ConfigDir .\scratch -NoAgentsLink` with a fresh directory.
+
 An explicit target does not migrate `~/.claude/commands/dev.md` or `~/.claude/commands/dev/` unless `--migrate-legacy` is also supplied.
 
 ### Live installation
@@ -194,12 +182,11 @@ When ready to swap the global `/dev` implementation:
 
 The default installation:
 
-1. Validates every required Skill file and reference before mutation.
-2. Stages the new Skill beside the destination and writes the absolute installed path over every `${CLAUDE_SKILL_DIR}` in the staged copy (the repository keeps the variable form).
-3. Moves an existing `~/.claude/skills/dev` and legacy command paths into `~/.claude/backups/dev/<timestamp>/`.
-4. Atomically renames the staged Skill into `~/.claude/skills/dev`.
-5. Restores the previous Skill and command paths if installation fails.
-6. Creates or refreshes the Codex link `~/.agents/skills/dev` (skip it with `--no-agents-link`). An existing directory, a file, or a link to another existing directory at that path is reported and left alone; a link whose target no longer exists is replaced.
+1. Validates the staged suite before replacing either skill.
+2. Stamps each staged copy with its final absolute path.
+3. Moves existing skills and legacy commands to `~/.claude/backups/dev/<timestamp>/`.
+4. Moves both skills into place and restores the backups if installation fails.
+5. Creates or refreshes both discovery links. `--no-agents-link` or `-NoAgentsLink` skips both. Existing files, directories and links to other live targets are preserved. Dangling links are replaced.
 
 Restart Claude Code after the swap, then invoke:
 
@@ -213,8 +200,9 @@ whether the Skill is model-invocable.
 
 Compatibility forms `--lang en` and `--lang=en` are accepted. Chinese installation is intentionally rejected before any filesystem mutation.
 
-There is no uninstall command. To reverse an install, restore the most recent
-directory under `~/.claude/backups/dev/`.
+To restore a backup, move `skill` back to `~/.claude/skills/dev` and
+`dev-readme-authoring` back to `~/.claude/skills/dev-readme-authoring`
+if present. Restore any saved legacy commands separately.
 
 ### PowerShell 7+
 
@@ -225,4 +213,4 @@ Requires PowerShell 7 or later (`pwsh`). Windows PowerShell 5.1 is not supported
 .\install.ps1
 ```
 
-Use `-Target C:\path\to\skills\dev` for an isolated target.
+Use `-Target C:\path\to\skills\dev` for an isolated dev-only target.

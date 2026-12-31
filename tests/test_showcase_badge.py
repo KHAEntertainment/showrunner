@@ -64,6 +64,20 @@ def _decide(**overrides):
 
 
 class DecideTableTests(unittest.TestCase):
+    def test_plugin_and_manual_siblings_and_explicit_override(self) -> None:
+        for name in ("readme-authoring", "dev-readme-authoring"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                sibling = root / name
+                sibling.mkdir()
+                (sibling / "SKILL.md").touch()
+                with mock.patch.object(MODULE, "__file__", str(root / "dev/scripts/showcase_badge.py")):
+                    present = MODULE.readme_skill_present(None)
+                    self.assertTrue(present)
+                    self.assertNotEqual("readme_skill_missing", _decide(readme_skill_present=present).get("reason"))
+                    self.assertFalse(MODULE.readme_skill_present(root / "missing"))
+                    self.assertTrue(MODULE.readme_skill_present(sibling))
+
     def test_missing_readme_skill_is_noop_even_with_everything_else(self) -> None:
         decision = _decide(readme_skill_present=False)
         self.assertEqual("noop", decision["action"])

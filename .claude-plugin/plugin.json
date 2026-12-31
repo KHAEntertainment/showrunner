@@ -1,5 +1,5 @@
 {
-  "name": "dev-skill",
+  "name": "dev",
   "version": "2.1.4",
   "description": "Turns Claude Code into a Tech Lead running an Issue-to-PR SOP: requirements, worktrees, delegated workers, QA, review, and retro gates.",
   "author": {
@@ -22,6 +22,6 @@
   ],
   "skills": [
     "./skills/dev",
-    "./skills/readme"
+    "./skills/readme-authoring"
   ]
 }

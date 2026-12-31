@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Release check: the central catalog entry must match the tagged plugin.
 
-`dev-skill` is listed in KHAEntertainment/marketplace, not in this repository.
+`dev` is listed in KHAEntertainment/marketplace, not in this repository.
 Run this after the central pin bump merges. It fails closed: an unreachable or
 unparseable catalog is never a pass.
 
@@ -26,7 +26,7 @@ from check_version_sync import CheckError, SEMVER, load_json, object_value, pars
 CATALOG_REPO = "https://github.com/KHAEntertainment/marketplace.git"
 CATALOG_BRANCH = "main"
 CATALOG_PATH = ".claude-plugin/marketplace.json"
-PLUGIN_NAME = "dev-skill"
+PLUGIN_NAME = "dev"
 PLUGIN_URL = "https://github.com/KHAEntertainment/showrunner.git"
 PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
 GIT_TIMEOUT = 120
@@ -103,9 +103,16 @@ def verify(
     if not isinstance(catalog, dict) or not isinstance(catalog.get("plugins"), list):
         return ["central catalog is not an object with a plugins array"]
 
-    entries = [p for p in catalog["plugins"] if isinstance(p, dict) and p.get("name") == PLUGIN_NAME]
+    plugins = [p for p in catalog["plugins"] if isinstance(p, dict)]
+    entries = [p for p in plugins if p.get("name") == PLUGIN_NAME]
+    legacy = next((p for p in plugins if p.get("name") == "dev-skill"), None)
     if len(entries) != 1:
-        return [f"central catalog must list exactly one {PLUGIN_NAME!r} entry, found {len(entries)}"]
+        detail = ""
+        if legacy is not None and isinstance(legacy.get("source"), dict):
+            detail = f"; legacy 'dev-skill' pins {legacy['source'].get('ref')!r}"
+        return [f"central catalog must list exactly one {PLUGIN_NAME!r} entry, found {len(entries)}{detail}"]
+    if legacy is not None:
+        return [f"central catalog still lists legacy 'dev-skill' alongside {PLUGIN_NAME!r}"]
     entry = entries[0]
 
     failures: list[str] = []

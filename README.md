@@ -13,7 +13,7 @@ The multi-orchestrator Showrunner coordinator runs only inside Traycer for now. 
 
 You describe what you want built. Showrunner splits it into GitHub Issues, gives each Issue to a coding agent in its own worktree, reviews every pull request (with QA when the change is big or risky enough), waits for your external reviewers, merges in dependency order, and writes down what it learned. The lead never edits implementation or test code itself. Its job is to plan, delegate, check the work, and keep you posted.
 
-It runs inside Claude Code as the `/dev` command (Claude Code 2.1.265 or later; older versions use `/dev-skill:dev`, see the [quick start](#quick-start)), with no extra services. Add [Traycer](https://github.com/traycerai/traycer) and the same workflow can send work to Codex, OpenCode, Cursor, and other harnesses.
+It runs inside Claude Code as the `/dev` command (Claude Code 2.1.265 or later; older versions use `/dev:dev`, see the [quick start](#quick-start)), with no extra services. Add [Traycer](https://github.com/traycerai/traycer) and the same workflow can send work to Codex, OpenCode, Cursor, and other harnesses.
 
 ## Why Showrunner
 
@@ -100,9 +100,11 @@ QA runs by risk tier: only a T0 change (no executable file and nothing under the
 
 You need Claude Code, Git, a signed-in GitHub CLI (`gh`), Python 3, and [RTK](https://github.com/rtk-ai/rtk) (`brew install rtk`).
 
+The commands below apply once the catalog lists `dev`. While it still lists `dev-skill` at v2.1.4, use the [manual installer](docs/install.md#manual-installation) from this branch to try both skills.
+
 ```bash
 claude plugin marketplace add KHAEntertainment/marketplace
-claude plugin install dev-skill@kha-marketplace
+claude plugin install dev@kha-marketplace
 ```
 
 Restart Claude Code, then start a run:
@@ -111,7 +113,7 @@ Restart Claude Code, then start a run:
 /dev add CSV export to the reports page
 ```
 
-Plain `/dev` needs Claude Code 2.1.265 or later. On older versions, or if another `/dev` command is already installed (such as a manual install), use the plugin's full name: `/dev-skill:dev`.
+Use `/dev:readme-authoring` for README work. Plain `/dev` needs Claude Code 2.1.265 or later. On older versions, or if another `/dev` command is already installed (such as a manual install), use the plugin's full name: `/dev:dev`.
 
 Showrunner only starts when you ask for it. Ordinary coding questions and edits stay ordinary. You can also say during planning that you want the dev workflow once implementation starts, and the agent will invoke it for you after you accept the plan.
 
@@ -119,10 +121,10 @@ To update later, run both commands, then restart Claude Code:
 
 ```bash
 claude plugin marketplace update kha-marketplace
-claude plugin update dev-skill@kha-marketplace
+claude plugin update dev@kha-marketplace
 ```
 
-Installed it from the old `khaentertainment-dev-skill` marketplace? See [migrating](docs/install.md#migrating-from-dev-skillkhaentertainment-dev-skill).
+Already using `dev-skill@kha-marketplace` or the retired `khaentertainment-dev-skill` catalog? [Migrate to the dev suite](docs/install.md#migrate-to-the-dev-suite) to keep your enabled state and avoid duplicate commands.
 
 Prefer a manual install or Windows? See [Installation](docs/install.md).
 

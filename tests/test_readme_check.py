@@ -1,4 +1,4 @@
-"""Tests for skills/readme/scripts/readme_check.py.
+"""Tests for skills/readme-authoring/scripts/readme_check.py.
 
 Covers the Issue #163 acceptance criteria for the checker: badge count is a
 SOFT observation that never changes the exit code by itself, while a missing
@@ -18,7 +18,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKER = ROOT / "skills" / "readme" / "scripts" / "readme_check.py"
+CHECKER = ROOT / "skills" / "readme-authoring" / "scripts" / "readme_check.py"
 SPEC = importlib.util.spec_from_file_location("readme_check", CHECKER)
 CHECK = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None

@@ -186,7 +186,64 @@ try {
     Assert-Path (Join-Path $fresh "skills\dev\agents\report-back.md")
     Assert-Path (Join-Path $fresh "skills\dev\agents\reviewer.md")
     Assert-Path (Join-Path $fresh "skills\dev\templates\DEV_STATE_TEMPLATE.md")
-    Pass "fresh install with path spaces"
+    foreach ($name in "dev", "dev-readme-authoring") {
+        $installed = (Resolve-Path -LiteralPath (Join-Path $fresh "skills\$name")).ProviderPath
+        Assert-Stamped $installed
+        if ((Get-LinkTarget (Join-Path $suiteHome ".agents\skills\$name")) -ne $installed) {
+            throw "Wrong discovery link for $name"
+        }
+    }
+    & $installer -ConfigDir $fresh -DryRun -Uninstall | Out-Null
+    Assert-Path (Join-Path $fresh "skills\dev-readme-authoring\SKILL.md")
+    Assert-Path (Join-Path $fresh "skills\dev\SKILL.md")
+    & $installer -ConfigDir $fresh -Uninstall | Out-Null
+    foreach ($name in "dev", "dev-readme-authoring") {
+        Assert-Absent (Join-Path $fresh "skills\$name")
+        if (Get-LinkTarget (Join-Path $suiteHome ".agents\skills\$name")) { throw "Dangling link for $name" }
+    }
+    Pass "suite install with path spaces, per-skill stamps, discovery and uninstall"
+
+    # Make real junctions before removing the target trees on Windows.
+    # On Unix use a literal relative target including a trailing separator.
+    $missing = Join-Path $suiteHome "missing config"
+    $links = Join-Path $suiteHome ".agents\skills"
+    $mainLink = Join-Path $links "dev"
+    $companionLink = Join-Path $links "dev-readme-authoring"
+    $foreign = Join-Path $suiteHome "other"
+    New-Item -ItemType Directory -Force -Path $links, $foreign | Out-Null
+    if ($onWindowsHost) {
+        $ownedTarget = Join-Path $missing "skills\dev"
+        New-Item -ItemType Directory -Force -Path $ownedTarget | Out-Null
+        New-TestLink $mainLink $ownedTarget
+        Remove-Item -LiteralPath $missing -Recurse -Force
+        $missing = $missing.ToUpperInvariant()
+    }
+    else {
+        & ln -s "../../missing config/skills/./dev/" $mainLink
+        if ($LASTEXITCODE -ne 0) { throw "Could not create relative link" }
+    }
+    New-TestLink $companionLink $foreign
+    Remove-Item -LiteralPath $foreign -Force
+    & $installer -ConfigDir $missing -Uninstall -NoAgentsLink | Out-Null
+    if (-not (Get-LinkTarget $mainLink)) { throw "Opt-out removed a dangling link" }
+    & $installer -ConfigDir $missing -Uninstall | Out-Null
+    Assert-Absent $missing
+    if (Get-LinkTarget $mainLink) { throw "Owned dangling link survived uninstall" }
+    if ((Get-LinkTarget $companionLink) -ne $foreign) { throw "Foreign dangling link changed" }
+    New-Item -ItemType Directory -Path $foreign | Out-Null
+    Pass "uninstall cleans owned dangling links without creating a config directory"
+
+    $empty = Join-Path $suiteHome "empty config"
+    $companionTarget = Join-Path $empty "skills\dev-readme-authoring"
+    New-Item -ItemType Directory -Force -Path $companionTarget | Out-Null
+    New-TestLink $mainLink $foreign
+    New-TestLink $companionLink $companionTarget
+    Remove-Item -LiteralPath (Join-Path $empty "skills") -Recurse -Force
+    & $installer -ConfigDir $empty -Uninstall | Out-Null
+    Assert-Absent (Join-Path $empty "skills")
+    if ((Get-LinkTarget $mainLink) -ne $foreign) { throw "Foreign live link changed" }
+    if (Get-LinkTarget $companionLink) { throw "Owned dangling companion link survived uninstall" }
+    Pass "uninstall preserves foreign live links and leaves empty config untouched"
 
     $dry = Join-Path $testRoot "dry run"
     & $installer -ConfigDir $dry -DryRun | Out-Null
@@ -240,6 +297,7 @@ try {
     Assert-Path (Join-Path $isoLegacyConfig "commands\dev.md")
     Assert-Path (Join-Path $isoLegacyConfig "commands\dev\phase.md")
     Assert-Absent (Join-Path $isoLegacyConfig "backups")
+    Assert-Absent (Join-Path $testRoot "isolated legacy target\dev-readme-authoring")
     Pass "explicit -Target does not migrate legacy commands"
 
     # Symlink targets are refused without changing the link destination
@@ -313,20 +371,25 @@ try {
     Pass "installer refusals report their documented message and change nothing"
 
     $rollback = Join-Path $testRoot "rollback config"
+    New-Item -ItemType Directory -Force -Path (Join-Path $rollback "skills\dev-readme-authoring") | Out-Null
+    Set-Content -Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt") -Value "old companion"
     New-Item -ItemType Directory -Force -Path (Join-Path $rollback "skills\dev") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $rollback "commands\dev") | Out-Null
     Set-Content -Path (Join-Path $rollback "skills\dev\old.txt") -Value "old skill"
     Set-Content -Path (Join-Path $rollback "commands\dev.md") -Value "legacy entry"
     Set-Content -Path (Join-Path $rollback "commands\dev\old-phase.md") -Value "legacy phase"
-    $env:DEV_INSTALL_FAIL_AT = "after-backup"
-    $failed = $false
-    try { & $installer -ConfigDir $rollback | Out-Null } catch { $failed = $true }
-    Remove-Item Env:DEV_INSTALL_FAIL_AT -ErrorAction SilentlyContinue
-    if (-not $failed) { throw "Injected failure unexpectedly succeeded" }
-    Assert-Path (Join-Path $rollback "skills\dev\old.txt")
-    Assert-Path (Join-Path $rollback "commands\dev.md")
-    Assert-Path (Join-Path $rollback "commands\dev\old-phase.md")
-    Pass "rollback after backup"
+    foreach ($fault in "after-backup", "after-install") {
+        $env:DEV_INSTALL_FAIL_AT = $fault
+        $failed = $false
+        try { & $installer -ConfigDir $rollback | Out-Null } catch { $failed = $true }
+        Remove-Item Env:DEV_INSTALL_FAIL_AT -ErrorAction SilentlyContinue
+        if (-not $failed) { throw "Injected failure unexpectedly succeeded" }
+        Assert-Path (Join-Path $rollback "skills\dev\old.txt")
+        Assert-Path (Join-Path $rollback "commands\dev.md")
+        Assert-Path (Join-Path $rollback "commands\dev\old-phase.md")
+        Assert-Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt")
+    }
+    Pass "rollback restores both skills after backup and after install"
 
     # Dirty checkout: uncommitted edits to tracked files and ignored/untracked
     # files under skills/dev must not ship (Issue #44).
@@ -489,10 +552,12 @@ try {
     $dirtyDeletionSource = Join-Path $testRoot "dirty-deletion-source"
     New-Item -ItemType Directory -Force -Path $dirtyDeletionSource | Out-Null
     Copy-Item (Join-Path $repo "*") $dirtyDeletionSource -Recurse -Force
+    Remove-Item (Join-Path $dirtyDeletionSource "skills\readme-authoring\scripts\readme_check.py")
     Remove-Item (Join-Path $dirtyDeletionSource "skills\dev\phases\phase5.md")
     $dirtyDeletionTarget = Join-Path $testRoot "dirty-deletion target"
     & (Join-Path $dirtyDeletionSource "install.ps1") -ConfigDir $dirtyDeletionTarget -Lang en | Out-Null
     Assert-Path (Join-Path $dirtyDeletionTarget "skills\dev\phases\phase5.md")
+    Assert-Path (Join-Path $dirtyDeletionTarget "skills\dev-readme-authoring\scripts\readme_check.py")
     Pass "uncommitted deletion of a tracked file does not block installing the committed tree"
 
     # The other side of that fix: a file *actually* missing from the
@@ -547,6 +612,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $archiveFailSource "skills\dev") | Out-Null
     Copy-Item -LiteralPath $installer -Destination (Join-Path $archiveFailSource "install.ps1")
     Set-Content -Path (Join-Path $archiveFailSource "skills\dev\SKILL.md") -Value "# payload for the archive-failure case"
+    Copy-Item -LiteralPath (Join-Path $repo ".claude-plugin") -Destination $archiveFailSource -Recurse -Force
     & git init --quiet -- $archiveFailSource
     & git -C $archiveFailSource add -A
     & git -c user.name=test -c user.email=test@example.com `
@@ -845,6 +911,8 @@ try {
     New-TestLink $optoutKeptLink $optoutOther
     Invoke-InstallerText @{ ConfigDir = (Join-Path $testRoot "optout kept config"); NoAgentsLink = $true } | Out-Null
     if ((Get-LinkTarget $optoutKeptLink) -ne $optoutOther) { throw "-NoAgentsLink touched an existing link" }
+    Assert-Path (Join-Path $testRoot "optout config\skills\dev-readme-authoring\SKILL.md")
+    Assert-Absent (Join-Path $optoutHome ".agents\skills\dev-readme-authoring")
     Pass "-NoAgentsLink creates and touches nothing"
 
     # Link: an explicit -Target is an isolated install; a dry run never links.

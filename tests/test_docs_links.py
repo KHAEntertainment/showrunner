@@ -132,6 +132,14 @@ def format_broken(broken: list[tuple[str, str]]) -> str:
 
 
 class DocsLinksTests(unittest.TestCase):
+    def test_readme_links_to_namespace_migration(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        install = (ROOT / "docs/install.md").read_text(encoding="utf-8")
+        self.assertIn("(docs/install.md#migrate-to-the-dev-suite)", readme)
+        self.assertIn("### Migrate to the dev suite", install)
+        self.assertIn("claude plugin uninstall dev-skill@kha-marketplace", install)
+        self.assertIn("claude plugin install dev@kha-marketplace", install)
+
     def _assert_docs_links_resolve(self, root: Path) -> list[tuple[str, str, str]]:
         broken, skipped = check_docs_links(root)
         if skipped:

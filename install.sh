@@ -87,22 +87,24 @@ CONFIG_DIR="${CLAUDE_CONFIG_DIR:-${HOME:?HOME is required}/.claude}"
 TARGET=""
 TARGET_EXPLICIT=0
 MIGRATE_LEGACY="auto"
+UNINSTALL=0
 DRY_RUN=0
 AGENTS_LINK=1
 
 # shellcheck disable=SC2016 # help text names variables literally
 usage() {
   printf '%s\n' \
-    'Usage: ./install.sh [--lang en] [--config-dir DIR] [--target DIR] [--no-agents-link] [--dry-run]' \
+    'Usage: ./install.sh [--lang en] [--config-dir DIR] [--target DIR] [--no-agents-link] [--dry-run] [--uninstall]' \
     '' \
-    'Installs skills/dev as a personal Claude Code Skill.' \
+    'Installs dev and dev-readme-authoring. --target limits changes to dev only.' \
+    '--uninstall backs up the installed skills and removes matching discovery links.' \
     '--lang en and --lang=en are accepted for compatibility; Chinese is not distributed.' \
     'A custom --target installs in isolation: it does not migrate legacy commands by default' \
     'and does not create the Codex discovery link.' \
     '' \
     'The installed copy has its ${CLAUDE_SKILL_DIR} references replaced by its absolute path,' \
     'so harnesses other than Claude Code can resolve them.' \
-    'A default install also links $HOME/.agents/skills/dev to the installed Skill so Codex and' \
+    'A default install links both skills under $HOME/.agents/skills so Codex and' \
     'other harnesses discover the same copy. An existing real directory, file, or link to another' \
     'existing directory at that path is reported and left untouched; a link whose target no longer' \
     'exists is replaced. That guarantee assumes nothing else writes to that path during the install.' \
@@ -110,7 +112,7 @@ usage() {
     'path is refused. The link path is checked whenever link creation is enabled: a default install,' \
     'dry runs included, but not with --no-agents-link or an explicit --target. A relative --target' \
     'also checks the working directory. HOME is not checked on its own.' \
-    '--no-agents-link  do not create or touch that link.'
+    '--no-agents-link  do not create or touch either link.'
 }
 
 while (($#)); do
@@ -137,6 +139,7 @@ while (($#)); do
     --migrate-legacy) MIGRATE_LEGACY=1; shift ;;
     --keep-legacy) MIGRATE_LEGACY=0; shift ;;
     --no-agents-link) AGENTS_LINK=0; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *)
@@ -153,6 +156,7 @@ if [[ "$LANGUAGE" != "en" ]]; then
 fi
 
 if [[ -z "$TARGET" ]]; then TARGET="$CONFIG_DIR/skills/dev"; fi
+if ((UNINSTALL)); then MIGRATE_LEGACY=0; fi
 if [[ "$MIGRATE_LEGACY" == "auto" ]]; then
   if ((TARGET_EXPLICIT)); then MIGRATE_LEGACY=0; else MIGRATE_LEGACY=1; fi
 fi
@@ -194,10 +198,32 @@ if [[ "$(basename -- "$TARGET")" != "dev" ]]; then
   printf 'ERROR: --target must be the exact dev Skill directory and end in /dev: %s\n' "$TARGET" >&2
   exit 2
 fi
-if [[ -L "$TARGET" ]]; then
-  printf 'ERROR: refusing to replace symlink target: %s\n' "$TARGET" >&2
-  exit 2
-fi
+TARGET_PARENT="$(dirname -- "$TARGET")"
+SKILLS=(dev)
+if ((!TARGET_EXPLICIT)); then SKILLS+=(readme-authoring); fi
+# Keep the existing backup path for dev. Each companion has its own backup.
+skill_paths() {
+  local name="$1"
+  DEST="$TARGET"
+  BACKUP_NAME=skill
+  LINK="$AGENTS_LINK_PATH"
+  if [[ "$name" != dev ]]; then
+    DEST="$TARGET_PARENT/dev-$name"
+    BACKUP_NAME="dev-$name"
+    if [[ -n "$LINK" ]]; then LINK="$LINK-$name"; fi
+  fi
+}
+for skill in "${SKILLS[@]}"; do
+  skill_paths "$skill"
+  if [[ -L "$DEST" ]]; then
+    printf 'ERROR: refusing to replace symlink target: %s\n' "$DEST" >&2
+    exit 2
+  fi
+  if [[ -e "$DEST" && ! -d "$DEST" ]]; then
+    printf 'ERROR: target exists and is not a directory: %s\n' "$DEST" >&2
+    exit 2
+  fi
+done
 
 command -v python3 >/dev/null || { printf 'ERROR: python3 is required for preflight validation.\n' >&2; exit 1; }
 command -v rtk >/dev/null || { printf 'ERROR: RTK is required by this customized /dev workflow.\n' >&2; exit 1; }
@@ -209,26 +235,37 @@ if ((IS_GIT_CHECKOUT)) && ! command -v tar >/dev/null 2>&1; then
   printf 'ERROR: this is a git checkout of the Skill, but tar is required to stage it safely from git content. Install tar, or install from a release tarball instead.\n' >&2
   exit 1
 fi
-# Preflight validates the tree that will actually be installed. In git
-# mode that is the committed content at INSTALL_COMMIT, not SOURCE_DIR: an
-# uncommitted local edit or deletion under SOURCE_DIR must not block
-# installing a perfectly valid committed tree, and conversely, a genuinely
-# broken committed tree must still be caught here, before any mutation.
-# This costs a second archive/extract beyond the one staging does later
-# (cheap for a skill-sized tree) rather than skipping preflight validation
-# for git mode entirely.
-if ((IS_GIT_CHECKOUT)); then
+# Preserve the manifest and directory names so validation sees exactly the
+# suite being installed, including in a checkout with dirty or missing files.
+export_payload() {
+  local root="$1"
+  local paths=(skills .claude-plugin/plugin.json)
+  if ((TARGET_EXPLICIT)); then paths=(skills/dev); fi
+  if ((IS_GIT_CHECKOUT)); then
+    # Avoid tar -C interpreting backslashes in a user-selected directory.
+    "${GIT_ENV_CLEAN[@]}" -C "$SCRIPT_DIR" archive "$INSTALL_COMMIT" -- "${paths[@]}" | (cd -- "$root" && tar -x)
+  else
+    mkdir -p -- "$root/skills"
+    if ((TARGET_EXPLICIT)); then
+      cp -R -- "$SOURCE_DIR" "$root/skills/dev"
+    else
+      cp -R -- "$SCRIPT_DIR/skills/." "$root/skills/"
+      mkdir -- "$root/.claude-plugin"
+      cp -- "$SCRIPT_DIR/.claude-plugin/plugin.json" "$root/.claude-plugin/"
+    fi
+  fi
+  if ((TARGET_EXPLICIT)); then
+    python3 "$VALIDATOR" --skill-dir "$root/skills/dev"
+  else
+    python3 "$VALIDATOR" --suite-root "$root"
+  fi
+}
+if ((!UNINSTALL)); then
   PREFLIGHT_DIR="$(mktemp -d)"
-  # shellcheck disable=SC2064 # intentionally expand PREFLIGHT_DIR now
-  trap "rm -rf -- '$PREFLIGHT_DIR'" EXIT
-  # cd instead of `tar -C`: GNU tar processes backslash escapes in a -C
-  # argument, and PREFLIGHT_DIR lives under the caller's TMPDIR.
-  "${GIT_ENV_CLEAN[@]}" -C "$SCRIPT_DIR" archive "$INSTALL_COMMIT" -- skills/dev | (cd -- "$PREFLIGHT_DIR" && tar -x --strip-components=2)
-  python3 "$VALIDATOR" --skill-dir "$PREFLIGHT_DIR"
+  trap 'rm -rf -- "$PREFLIGHT_DIR"' EXIT
+  export_payload "$PREFLIGHT_DIR"
   rm -rf -- "$PREFLIGHT_DIR"
   trap - EXIT
-else
-  python3 "$VALIDATOR" --skill-dir "$SOURCE_DIR"
 fi
 
 LEGACY_FILE="$CONFIG_DIR/commands/dev.md"
@@ -238,15 +275,18 @@ if [[ "$MIGRATE_LEGACY" == 1 && ( -L "$LEGACY_FILE" || -L "$LEGACY_DIR" ) ]]; th
   exit 2
 fi
 
-printf 'Source: %s\nTarget: %s\n' "$SOURCE_DIR" "$TARGET"
+if ((UNINSTALL)); then printf 'Uninstall (move to backup)\n'; fi
+for skill in "${SKILLS[@]}"; do
+  skill_paths "$skill"
+  printf 'Source: %s\nTarget: %s\n' "$SCRIPT_DIR/skills/$skill" "$DEST"
+  if [[ -n "$LINK" ]]; then printf 'Codex discovery link: %s\n' "$LINK"; fi
+done
 if [[ "$MIGRATE_LEGACY" == 1 ]]; then
   printf 'Legacy migration: %s and %s\n' "$LEGACY_FILE" "$LEGACY_DIR"
 else
   printf 'Legacy migration: disabled\n'
 fi
-if [[ -n "$AGENTS_LINK_PATH" ]]; then
-  printf 'Codex discovery link: %s\n' "$AGENTS_LINK_PATH"
-else
+if [[ -z "$AGENTS_LINK_PATH" ]]; then
   printf 'Codex discovery link: skipped (%s)\n' "$AGENTS_LINK_SKIP"
 fi
 if ((DRY_RUN)); then
@@ -254,23 +294,30 @@ if ((DRY_RUN)); then
   exit 0
 fi
 
-TARGET_PARENT="$(dirname -- "$TARGET")"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 BACKUP_DIR="$CONFIG_DIR/backups/dev/$STAMP"
 STAGE_DIR="$TARGET_PARENT/.dev-stage-$STAMP"
-HAD_TARGET=0
+STAGE_CREATED=0
+BACKED_UP=()
+OWNED_LINKS=()
 HAD_LEGACY_FILE=0
 HAD_LEGACY_DIR=0
-INSTALLED_NEW=0
+INSTALLED_NEW=()
 SUCCESS=0
 
 rollback() {
   local status=$?
   if ((SUCCESS)); then return; fi
   printf 'Install failed; rolling back.\n' >&2
-  if [[ -d "$STAGE_DIR" ]]; then rm -rf -- "$STAGE_DIR"; fi
-  if ((INSTALLED_NEW)) && [[ -d "$TARGET" && ! -L "$TARGET" ]]; then rm -rf -- "$TARGET"; fi
-  if ((HAD_TARGET)) && [[ -d "$BACKUP_DIR/skill" ]]; then mv -- "$BACKUP_DIR/skill" "$TARGET"; fi
+  if ((STAGE_CREATED)) && [[ -d "$STAGE_DIR" ]]; then rm -rf -- "$STAGE_DIR"; fi
+  for skill in ${INSTALLED_NEW[@]+"${INSTALLED_NEW[@]}"}; do
+    skill_paths "$skill"
+    if [[ -d "$DEST" && ! -L "$DEST" ]]; then rm -rf -- "$DEST"; fi
+  done
+  for skill in ${BACKED_UP[@]+"${BACKED_UP[@]}"}; do
+    skill_paths "$skill"
+    mv -- "$BACKUP_DIR/$BACKUP_NAME" "$DEST"
+  done
   if ((HAD_LEGACY_FILE)) && [[ -f "$BACKUP_DIR/legacy/dev.md" ]]; then
     mkdir -p -- "$(dirname -- "$LEGACY_FILE")"
     mv -- "$BACKUP_DIR/legacy/dev.md" "$LEGACY_FILE"
@@ -283,35 +330,11 @@ rollback() {
 }
 trap rollback EXIT
 
-mkdir -p -- "$TARGET_PARENT"
-[[ -w "$TARGET_PARENT" ]] || { printf 'ERROR: target parent is not writable: %s\n' "$TARGET_PARENT" >&2; exit 1; }
-mkdir -- "$STAGE_DIR"
-if ((IS_GIT_CHECKOUT)); then
-  # Archive the exact commit already captured and validated above, not
-  # HEAD again: re-resolving HEAD here would reopen the race the earlier
-  # capture exists to close (see INSTALL_COMMIT's capture site).
-  # cd into the stage dir instead of `tar -C`: GNU tar processes backslash
-  # escapes in a -C argument, which turns a stage path containing a backslash
-  # into a different (nonexistent) directory. The stage path holds the target's
-  # parent, which the user chooses.
-  "${GIT_ENV_CLEAN[@]}" -C "$SCRIPT_DIR" archive "$INSTALL_COMMIT" -- skills/dev | (cd -- "$STAGE_DIR" && tar -x --strip-components=2)
-else
-  cp -R -- "$SOURCE_DIR/." "$STAGE_DIR/"
-fi
-python3 "$VALIDATOR" --skill-dir "$STAGE_DIR"
-
-# Stamp only after the staged (git-archived, still variable-form) payload has
-# passed validation, and only on the staged copy that is about to become the
-# installed one: the repository, the preflight tree, and the validator's
-# variable-form pins are never modified. The stamped value is the final
-# absolute install path, not the stage path. TARGET_PARENT exists by now.
-TARGET_ABS="$(cd -- "$TARGET_PARENT" && pwd)"
-TARGET_ABS="${TARGET_ABS%/}/$(basename -- "$TARGET")"
-reject_line_break 'resolved install target' "$TARGET_ABS"
-# Byte-exact literal replacement in python3 (already required): the path is
-# handed over through the environment and never interpolated into code, argv,
-# or a sed/regex replacement, so space, &, |, \, $ and quotes cannot corrupt it.
-STAMP_ROOT="$STAGE_DIR" STAMP_VALUE="$TARGET_ABS" python3 - <<'PY'
+stamp_skill() {
+  local root="$1" target_abs="$2"
+  reject_line_break 'resolved install target' "$target_abs"
+  # Pass paths as bytes via the environment, never as Python source.
+  STAMP_ROOT="$root" STAMP_VALUE="$target_abs" python3 - <<'PY'
 import os
 import sys
 
@@ -337,6 +360,33 @@ for dirpath, _dirnames, filenames in os.walk(root):
         stamped += 1
 print("Stamped %d files with %s" % (stamped, os.fsdecode(value)))
 PY
+}
+
+# Compare the path the link names, even when the skill was already removed.
+# Read it directly so a trailing newline cannot get lost in shell substitution.
+link_names_destination() {
+  python3 - "$1" "$2" <<'PY'
+import os
+import sys
+
+link, destination = sys.argv[1:]
+target = os.path.join(os.path.dirname(link), os.readlink(link))
+sys.exit(os.path.abspath(target) != os.path.abspath(destination))
+PY
+}
+
+if ((!UNINSTALL)); then
+  mkdir -p -- "$TARGET_PARENT"
+  [[ -w "$TARGET_PARENT" ]] || { printf 'ERROR: target parent is not writable: %s\n' "$TARGET_PARENT" >&2; exit 1; }
+  PARENT_ABS="$(cd -- "$TARGET_PARENT" && pwd)"
+  mkdir -- "$STAGE_DIR"
+  STAGE_CREATED=1
+  export_payload "$STAGE_DIR"
+  for skill in "${SKILLS[@]}"; do
+    skill_paths "$skill"
+    stamp_skill "$STAGE_DIR/skills/$skill" "${PARENT_ABS%/}/$(basename -- "$DEST")"
+  done
+fi
 
 if [[ "${DEV_INSTALL_FAIL_AT:-}" == "after-stamp" ]]; then
   printf 'ERROR: injected failure after stamp\n' >&2
@@ -348,12 +398,17 @@ if [[ "${DEV_INSTALL_FAIL_AT:-}" == "after-stage" ]]; then
   exit 97
 fi
 
-if [[ -e "$TARGET" ]]; then
-  [[ -d "$TARGET" ]] || { printf 'ERROR: target exists and is not a directory: %s\n' "$TARGET" >&2; exit 2; }
-  mkdir -p -- "$BACKUP_DIR"
-  mv -- "$TARGET" "$BACKUP_DIR/skill"
-  HAD_TARGET=1
-fi
+for skill in "${SKILLS[@]}"; do
+  skill_paths "$skill"
+  if ((UNINSTALL)) && [[ -L "$LINK" ]] && link_names_destination "$LINK" "$DEST"; then
+    OWNED_LINKS+=("$LINK")
+  fi
+  if [[ -d "$DEST" ]]; then
+    mkdir -p -- "$BACKUP_DIR"
+    mv -- "$DEST" "$BACKUP_DIR/$BACKUP_NAME"
+    BACKED_UP+=("$skill")
+  fi
+done
 
 if [[ "$MIGRATE_LEGACY" == 1 && ( -e "$LEGACY_FILE" || -e "$LEGACY_DIR" ) ]]; then
   mkdir -p -- "$BACKUP_DIR/legacy"
@@ -366,8 +421,15 @@ if [[ "${DEV_INSTALL_FAIL_AT:-}" == "after-backup" ]]; then
   exit 97
 fi
 
-mv -- "$STAGE_DIR" "$TARGET"
-INSTALLED_NEW=1
+if ((!UNINSTALL)); then
+  for skill in "${SKILLS[@]}"; do
+    skill_paths "$skill"
+    mv -- "$STAGE_DIR/skills/$skill" "$DEST"
+    INSTALLED_NEW+=("$skill")
+  done
+  rm -rf -- "$STAGE_DIR"
+  STAGE_CREATED=0
+fi
 
 if [[ "${DEV_INSTALL_FAIL_AT:-}" == "after-install" ]]; then
   printf 'ERROR: injected failure after install\n' >&2
@@ -376,6 +438,13 @@ fi
 
 SUCCESS=1
 trap - EXIT
+if ((UNINSTALL)); then
+  for link in ${OWNED_LINKS[@]+"${OWNED_LINKS[@]}"}; do
+    if [[ -L "$link" ]]; then rm -- "$link"; fi
+  done
+  if [[ -d "$BACKUP_DIR" ]]; then printf 'Uninstalled to %s\n' "$BACKUP_DIR"; fi
+  exit 0
+fi
 printf 'Installed /dev Skill at %s\n' "$TARGET"
 if ((IS_GIT_CHECKOUT)); then
   printf 'Installed from commit %s\n' "$INSTALL_COMMIT"
@@ -388,7 +457,7 @@ if [[ -d "$BACKUP_DIR" ]]; then printf 'Previous files backed up at %s\n' "$BACK
 # rollback window: a link problem is reported, never fatal, and never undoes
 # or blocks the install. Nothing that holds data is overwritten.
 link_agents_skill() {
-  local link="$AGENTS_LINK_PATH" old_target want have
+  local link="$1" TARGET_ABS="$2" old_target want have
   if [[ -z "$link" ]]; then
     printf 'Codex discovery link: skipped (%s)\n' "$AGENTS_LINK_SKIP"
     return 0
@@ -427,5 +496,8 @@ link_agents_skill() {
   fi
   return 0
 }
-link_agents_skill
+for skill in "${SKILLS[@]}"; do
+  skill_paths "$skill"
+  link_agents_skill "$LINK" "${PARENT_ABS%/}/$(basename -- "$DEST")"
+done
 printf 'Restart Claude Code, then invoke /dev.\n'
