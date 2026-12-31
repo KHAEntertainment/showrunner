@@ -88,7 +88,7 @@ at an applicable tested subject and environment.
 
 - **Lint**: `shellcheck install.sh tests/test-install.sh tests/migration-scratch.sh scripts/check_plugin_root.sh`
 - **Type check**: `n/a` — no typed surface
-- **Static analysis**: `bash -n install.sh` and `python3 scripts/validate_skill.py`
+- **Static analysis**: `bash -n install.sh`, `python3 scripts/validate_skill.py`, and `python3 scripts/check_contract_digests.py`
 - **Dependency scan**: `n/a` — the project declares no third-party dependencies and ships no dependency manifest, so there is nothing to scan. Reinstate `pip-audit` when PyPI packaging lands and a manifest exists. Recorded as `n/a` deliberately rather than listing a command that exits 127, which would train everyone to ignore a failing gate.
 - **Tests**: `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'`, `bash tests/test-install.sh`, and — on Windows, or any runner with PowerShell — `pwsh tests/test-install.ps1`. The PowerShell suite is the only coverage `install.ps1` has; a gate that omits it can pass green while the Windows installer is broken.
 - **Packaging**: `scripts/check_plugin_root.sh` and `python3 scripts/check_version_sync.py`. CI then attempts `claude plugin validate . --strict` and `claude plugin tag --dry-run .`; if the Claude Code CLI cannot be installed, it records that reason and instead fails closed on malformed JSON or missing required `name` or `version` fields in `plugin.json`. The plugin catalog is no longer hosted here (ADR-014), so these checks run with it absent; the central catalog entry is verified separately at release time by scripts/check_central_catalog.py (network, so deliberately not part of the offline gate; see docs/RELEASING.md). On a developer machine with Claude Code available, run the two Claude commands as well.
@@ -99,7 +99,7 @@ A change is not complete until every command above has exited clean at its owner
 
 | Gate commands | Executor (owner) | Evidence consumers cite |
 | --- | --- | --- |
-| `python3 scripts/validate_skill.py`, the Python `unittest` discovery | PR CI: Verification Gate workflow, job `Skill validation` | run, job, attempt |
+| `python3 scripts/validate_skill.py`, `python3 scripts/check_contract_digests.py`, the Python `unittest` discovery | PR CI: Verification Gate workflow, job `Skill validation` | run, job, attempt |
 | `bash -n install.sh`, `shellcheck` over the shell scripts, the PowerShell parse check of `install.ps1` and `tests/test-install.ps1` | PR CI: Verification Gate workflow, job `Shell validation` | run, job, attempt |
 | `scripts/check_plugin_root.sh`, `python3 scripts/check_version_sync.py`, the source-archive check, the `claude plugin` manifest validation or its fail-closed JSON fallback | PR CI: Verification Gate workflow, job `Packaging validation` | run, job, attempt |
 | `bash tests/test-install.sh`, `pwsh tests/test-install.ps1`, strict `claude plugin validate . --strict` | Release Gate workflow, jobs `Bash installer (ubuntu-latest)`, `Bash installer (macos-latest)`, `PowerShell installer`, `Strict plugin validation`; runs on a `vX.Y.Z` tag, from the Actions tab, or on a PR the lead labels `run-installer-tests` | run, job, attempt |
@@ -116,7 +116,7 @@ A change is not complete until every command above has exited clean at its owner
 
 Where GitHub Actions runs the gate above (Issue #133). Local runs of `scripts/verify.sh` are unchanged.
 
-- **Verification Gate** (`.github/workflows/ci.yml`): every PR and every push to `main`. Skill validation and Python tests; Bash syntax, ShellCheck and a PowerShell parse check of `install.ps1` and `tests/test-install.ps1`; packaging.
+- **Verification Gate** (`.github/workflows/ci.yml`): every PR and every push to `main`. Skill validation, contract digest check (`scripts/check_contract_digests.py`), and Python tests; Bash syntax, ShellCheck and a PowerShell parse check of `install.ps1` and `tests/test-install.ps1`; packaging.
 - **Release Gate** (`.github/workflows/release-gate.yml`): the installer suites, Bash on ubuntu and macOS and PowerShell on Windows, plus `Strict plugin validation` (the pinned Claude Code CLI with no fallback; the Verification Gate's packaging job falls back to a JSON check when the CLI cannot be installed). It runs only on a plain `vX.Y.Z` tag push (not `-rc` tags), from the Actions tab (`workflow_dispatch`), or on a PR labeled `run-installer-tests`. On any other PR the `Bash installer`, `PowerShell installer` and `Strict plugin validation` checks show as skipped. That is expected and is not a failure, but it is also not passing evidence.
 - **Lead duty**: when a PR changes `install.sh`, `install.ps1`, `tests/test-install.sh` or `tests/test-install.ps1`, add the `run-installer-tests` label before the merge gate (`gh pr edit N --add-label run-installer-tests`) and wait for every Release Gate job to pass. The Release Gate is the only place `tests/test-install.ps1` runs on Windows. Remove the label after they pass so later pushes do not re-run them.
 - **Release duty**: after pushing the release tag, wait for the Release Gate run on that tag to pass before bumping the central catalog (`docs/RELEASING.md` step 4).
