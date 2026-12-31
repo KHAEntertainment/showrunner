@@ -29,8 +29,9 @@ record upstream SHAs as plain text in their `### Upstream` blocks.
   requests that prevent archiving. It takes no action itself (#112).
 - The v2.2 admission ledger maps requirements to milestones M2–M6
   (#183, #219, #197, PR #271). The SC-1–SC-9 contract specifications
-  ship with fixtures. CI checks the contract digests through
-  `scripts/verify.sh` (#184, #233).
+  ship with fixtures. The `Skill validation` CI job runs
+  `python3 scripts/check_contract_digests.py` directly (#184, #233).
+  The local `scripts/verify.sh` runs the same check (#197, PR #271).
 - Tests check repository-relative links in the README and docs (#258,
   PR #269) and compare the CI job names in `PROJECT_CONTEXT.md` with
   the workflows (#259, PR #270).
@@ -48,10 +49,13 @@ record upstream SHAs as plain text in their `### Upstream` blocks.
   They replace dangling discovery links and preserve links to other
   live targets.
   Catalog, version and suite parity checks cover the renamed plugin.
-- The Kilo inspector shares its fetch helpers. A review can count as
-  `completed_on_head` while its findings still block the gate (#124).
+- `inspect_external_reviews.py` dropped the unused `fetch_check_output`
+  and now shares helpers for ordering check runs and reporting rate limits.
+  One fetch supplies both the Kilo summary and the main review checks.
+  A review can count as `completed_on_head` while its findings still
+  block the gate (#124).
 - The README identifies Traycer as the current host for the Showrunner
-  coordinator (#248). The project counter now links to the gallery (#169).
+  coordinator (#248). The project counter now links to the gallery (PR #169).
 
 ### Fixed
 
