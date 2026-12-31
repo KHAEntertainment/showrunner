@@ -88,6 +88,11 @@ class VerifyTests(unittest.TestCase):
             f"central catalog must list exactly one 'dev' entry, found 0; legacy 'dev-skill' pins '{TAG}'"
         ])
 
+    def test_legacy_entry_alongside_valid_dev_fails(self):
+        mixed = catalog()
+        mixed["plugins"].append(dict(mixed["plugins"][1], name="dev-skill"))
+        self.assertTrue(any("dev-skill" in failure for failure in self.verify(mixed)))
+
     def test_unpublished_tag_fails(self):
         self.assertTrue(any("not published" in f for f in self.verify(resolve=lambda u, r: None)))
 

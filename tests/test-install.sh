@@ -143,6 +143,31 @@ for name in dev dev-readme-authoring; do
 done
 pass "suite install with path spaces, per-skill stamps, discovery and uninstall"
 
+# A relative link is based at its parent. Neither the target nor its parent
+# needs to exist, and uninstall must leave unrelated discovery links alone.
+missing="$HOME/missing config"
+links="$HOME/.agents/skills"
+mkdir -p "$links"
+ln -s "../../missing config/skills/./dev/" "$links/dev"
+ln -s "../../other/skills/dev-readme-authoring" "$links/dev-readme-authoring"
+bash "$INSTALLER" --uninstall --config-dir "$missing" --no-agents-link >/dev/null
+[[ -L "$links/dev" ]] || fail "opt-out removed a dangling link"
+bash "$INSTALLER" --uninstall --config-dir "$missing" >/dev/null
+expect_absent "$missing"
+[[ ! -L "$links/dev" ]] || fail "owned relative dangling link survived uninstall"
+[[ "$(readlink "$links/dev-readme-authoring")" == "../../other/skills/dev-readme-authoring" ]] || fail "foreign dangling link changed"
+pass "uninstall cleans owned dangling links without creating a config directory"
+
+empty="$HOME/empty config"
+mkdir -p "$empty" "$links" "$HOME/other/skills/dev"
+ln -s "$HOME/other/skills/dev" "$links/dev"
+ln -s "$empty/skills/dev-readme-authoring/" "$links/dev-readme-authoring"
+bash "$INSTALLER" --uninstall --config-dir "$empty" >/dev/null
+expect_absent "$empty/skills"
+[[ "$links/dev" -ef "$HOME/other/skills/dev" ]] || fail "foreign live link changed"
+[[ ! -L "$links/dev-readme-authoring" ]] || fail "owned dangling companion link survived uninstall"
+pass "uninstall preserves foreign live links and leaves empty config untouched"
+
 # Dry run must not create the target.
 dry="$TEST_ROOT/dry run config"
 bash "$INSTALLER" --config-dir "$dry" --lang en --dry-run >/dev/null

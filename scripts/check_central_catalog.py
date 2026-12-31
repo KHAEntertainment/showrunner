@@ -103,15 +103,16 @@ def verify(
     if not isinstance(catalog, dict) or not isinstance(catalog.get("plugins"), list):
         return ["central catalog is not an object with a plugins array"]
 
-    entries = [p for p in catalog["plugins"] if isinstance(p, dict) and p.get("name") == PLUGIN_NAME]
+    plugins = [p for p in catalog["plugins"] if isinstance(p, dict)]
+    entries = [p for p in plugins if p.get("name") == PLUGIN_NAME]
+    legacy = next((p for p in plugins if p.get("name") == "dev-skill"), None)
     if len(entries) != 1:
         detail = ""
-        for plugin in catalog["plugins"]:
-            if isinstance(plugin, dict) and plugin.get("name") == "dev-skill":
-                old_source = plugin.get("source")
-                if isinstance(old_source, dict):
-                    detail = f"; legacy 'dev-skill' pins {old_source.get('ref')!r}"
+        if legacy is not None and isinstance(legacy.get("source"), dict):
+            detail = f"; legacy 'dev-skill' pins {legacy['source'].get('ref')!r}"
         return [f"central catalog must list exactly one {PLUGIN_NAME!r} entry, found {len(entries)}{detail}"]
+    if legacy is not None:
+        return [f"central catalog still lists legacy 'dev-skill' alongside {PLUGIN_NAME!r}"]
     entry = entries[0]
 
     failures: list[str] = []

@@ -1105,7 +1105,7 @@ class BackendContractTests(unittest.TestCase):
 
         COPIED = (
             "scripts/validate_skill.py",
-            "skills",
+            "skills/dev",
             "PROJECT_CONTEXT.md",
             "CHANGELOG.custom.md",
         )
@@ -1656,7 +1656,7 @@ class BackendContractTests(unittest.TestCase):
                 scratch_path = Path(scratch)
                 (scratch_path / "scripts").mkdir()
                 shutil.copy2(ROOT / "scripts" / "validate_skill.py", scratch_path / "scripts")
-                shutil.copytree(ROOT / "skills", scratch_path / "skills")
+                shutil.copytree(SKILL, scratch_path / "skills" / "dev")
                 shutil.copy2(ROOT / "PROJECT_CONTEXT.md", scratch_path / "PROJECT_CONTEXT.md")
                 shutil.copy2(ROOT / "CHANGELOG.custom.md", scratch_path / "CHANGELOG.custom.md")
                 target = scratch_path / "skills" / "dev" / relative
@@ -3309,7 +3309,7 @@ class BoundedRemediationTests(unittest.TestCase):
                 scratch_path = Path(scratch)
                 (scratch_path / "scripts").mkdir()
                 shutil.copy2(ROOT / "scripts" / "validate_skill.py", scratch_path / "scripts")
-                shutil.copytree(ROOT / "skills", scratch_path / "skills")
+                shutil.copytree(SKILL, scratch_path / "skills" / "dev")
                 shutil.copy2(ROOT / "PROJECT_CONTEXT.md", scratch_path / "PROJECT_CONTEXT.md")
                 shutil.copy2(ROOT / "CHANGELOG.custom.md", scratch_path / "CHANGELOG.custom.md")
                 target = scratch_path / "skills" / "dev" / relative

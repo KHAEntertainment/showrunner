@@ -203,6 +203,48 @@ try {
     }
     Pass "suite install with path spaces, per-skill stamps, discovery and uninstall"
 
+    # Make real junctions before removing the target trees on Windows.
+    # On Unix use a literal relative target including a trailing separator.
+    $missing = Join-Path $suiteHome "missing config"
+    $links = Join-Path $suiteHome ".agents\skills"
+    $mainLink = Join-Path $links "dev"
+    $companionLink = Join-Path $links "dev-readme-authoring"
+    $foreign = Join-Path $suiteHome "other"
+    New-Item -ItemType Directory -Force -Path $links, $foreign | Out-Null
+    if ($onWindowsHost) {
+        $ownedTarget = Join-Path $missing "skills\dev"
+        New-Item -ItemType Directory -Force -Path $ownedTarget | Out-Null
+        New-TestLink $mainLink $ownedTarget
+        Remove-Item -LiteralPath $missing -Recurse -Force
+        $missing = $missing.ToUpperInvariant()
+    }
+    else {
+        & ln -s "../../missing config/skills/./dev/" $mainLink
+        if ($LASTEXITCODE -ne 0) { throw "Could not create relative link" }
+    }
+    New-TestLink $companionLink $foreign
+    Remove-Item -LiteralPath $foreign -Force
+    & $installer -ConfigDir $missing -Uninstall -NoAgentsLink | Out-Null
+    if (-not (Get-LinkTarget $mainLink)) { throw "Opt-out removed a dangling link" }
+    & $installer -ConfigDir $missing -Uninstall | Out-Null
+    Assert-Absent $missing
+    if (Get-LinkTarget $mainLink) { throw "Owned dangling link survived uninstall" }
+    if ((Get-LinkTarget $companionLink) -ne $foreign) { throw "Foreign dangling link changed" }
+    New-Item -ItemType Directory -Path $foreign | Out-Null
+    Pass "uninstall cleans owned dangling links without creating a config directory"
+
+    $empty = Join-Path $suiteHome "empty config"
+    $companionTarget = Join-Path $empty "skills\dev-readme-authoring"
+    New-Item -ItemType Directory -Force -Path $companionTarget | Out-Null
+    New-TestLink $mainLink $foreign
+    New-TestLink $companionLink $companionTarget
+    Remove-Item -LiteralPath (Join-Path $empty "skills") -Recurse -Force
+    & $installer -ConfigDir $empty -Uninstall | Out-Null
+    Assert-Absent (Join-Path $empty "skills")
+    if ((Get-LinkTarget $mainLink) -ne $foreign) { throw "Foreign live link changed" }
+    if (Get-LinkTarget $companionLink) { throw "Owned dangling companion link survived uninstall" }
+    Pass "uninstall preserves foreign live links and leaves empty config untouched"
+
     $dry = Join-Path $testRoot "dry run"
     & $installer -ConfigDir $dry -DryRun | Out-Null
     Assert-Absent $dry

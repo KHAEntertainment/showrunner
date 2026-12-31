@@ -47,8 +47,11 @@ rtk proxy python3 "${CLAUDE_SKILL_DIR}/scripts/showcase_badge.py" decide \
 `--base` is the earliest lane `base_oid` for this iteration from `.agent/dev-state.md`.
 `--visibility` is `public` or `private`; anything else is treated as undetermined (private).
 
-Use `/dev:readme-authoring` for the README showcase slot. In a manual install,
-the corresponding skill lives in `skills/dev-readme-authoring`.
+For every badge placement below, use the companion `readme-authoring` skill's
+showcase slot. Resolve its entry point relative to `${CLAUDE_SKILL_DIR}`:
+`../readme-authoring/SKILL.md` in a plugin install or checkout, or
+`../dev-readme-authoring/SKILL.md` in a default manual install. In a Claude Code
+plugin install, invoke it as `/dev:readme-authoring`.
 
 Act on the printed `action`:
 
@@ -58,23 +61,23 @@ Act on the printed `action`:
   picked up by a later run.
 - `hand_removal` — the badge was removed by hand; record it with `apply --consent decline`.
 - `prompt_public` — ask the user once using the printed `prompt`. On **yes**, run
-  `apply --consent approve` and place the printed `block` through the `/dev:readme-authoring`
+  `apply --consent approve` and place the printed `block` through the companion skill's
   showcase slot (block plus consent `granted`) on the `docs/showcase-badge` branch of a
   docs-only worktree, as a PR. On **no or a non-answer**, run `apply --consent decline`.
 - `resume` — a public "yes" was recorded but the badge has not landed. Place the printed `block`
-  through the `skills/readme-authoring` showcase slot (block plus consent `granted`) on the
+  through the companion skill's showcase slot (block plus consent `granted`) on the
   `docs/showcase-badge` branch. Reuse an open PR if one exists:
   `rtk gh pr list --head docs/showcase-badge --state open --repo <repository>`; otherwise open a
   new docs PR. No prompt.
 - `prompt_private` — ask the user once. Map the answer: `register` → `apply --consent register`,
   `register+show` → `apply --consent register --visible`, `no` or a non-answer → `apply --consent decline`.
 - `registered_not_displayed` — the private project is registered and the user asked to show the
-  badge, but it has not landed. Place the printed `?p=` `block` through the `skills/readme-authoring`
+  badge, but it has not landed. Place the printed `?p=` `block` through the companion skill's
   showcase slot (block plus consent `granted`) on the `docs/showcase-badge` branch of a docs-only
   worktree, reuse an open PR (`rtk gh pr list --head docs/showcase-badge --state open --repo <repository>`)
   if one exists, otherwise open a new docs PR, then `landed` after merge. No prompt and no second registration.
 - `retry_register` — a prior registration failed; retry without re-asking: `apply --consent register`.
-- `default_on` — greenfield default. Place the printed `block` through the `skills/readme-authoring`
+- `default_on` — greenfield default. Place the printed `block` through the companion skill's
   showcase slot (block plus consent `granted`) on the `docs/showcase-badge` branch of a docs-only
   worktree, as a PR; the printed `detail` says the badge is included and that removing it is
   deleting the one line. If the user opts out before merge, remove the block from the PR and run `apply --consent decline`.
@@ -100,7 +103,7 @@ rtk proxy python3 "${CLAUDE_SKILL_DIR}/scripts/showcase_badge.py" apply \
 
 Act on the printed `apply` output:
 
-- `registered` **with** a `block` — place the block through the `skills/readme-authoring` showcase slot
+- `registered` **with** a `block` — place the block through the companion skill's showcase slot
   with consent `granted`, on a docs-only worktree and PR, then `landed` after merge.
 - `registered` **without** a `block` — registration is finished; nothing else to place.
 - `registered_pending` — registration failed; placement stays pending for the next run.

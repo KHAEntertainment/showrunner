@@ -330,8 +330,6 @@ rollback() {
 }
 trap rollback EXIT
 
-mkdir -p -- "$TARGET_PARENT"
-[[ -w "$TARGET_PARENT" ]] || { printf 'ERROR: target parent is not writable: %s\n' "$TARGET_PARENT" >&2; exit 1; }
 stamp_skill() {
   local root="$1" target_abs="$2"
   reject_line_break 'resolved install target' "$target_abs"
@@ -364,8 +362,23 @@ print("Stamped %d files with %s" % (stamped, os.fsdecode(value)))
 PY
 }
 
-PARENT_ABS="$(cd -- "$TARGET_PARENT" && pwd)"
+# Compare the path the link names, even when the skill was already removed.
+# Read it directly so a trailing newline cannot get lost in shell substitution.
+link_names_destination() {
+  python3 - "$1" "$2" <<'PY'
+import os
+import sys
+
+link, destination = sys.argv[1:]
+target = os.path.join(os.path.dirname(link), os.readlink(link))
+sys.exit(os.path.abspath(target) != os.path.abspath(destination))
+PY
+}
+
 if ((!UNINSTALL)); then
+  mkdir -p -- "$TARGET_PARENT"
+  [[ -w "$TARGET_PARENT" ]] || { printf 'ERROR: target parent is not writable: %s\n' "$TARGET_PARENT" >&2; exit 1; }
+  PARENT_ABS="$(cd -- "$TARGET_PARENT" && pwd)"
   mkdir -- "$STAGE_DIR"
   STAGE_CREATED=1
   export_payload "$STAGE_DIR"
@@ -387,8 +400,10 @@ fi
 
 for skill in "${SKILLS[@]}"; do
   skill_paths "$skill"
+  if ((UNINSTALL)) && [[ -L "$LINK" ]] && link_names_destination "$LINK" "$DEST"; then
+    OWNED_LINKS+=("$LINK")
+  fi
   if [[ -d "$DEST" ]]; then
-    if ((UNINSTALL)) && [[ -L "$LINK" && "$LINK" -ef "$DEST" ]]; then OWNED_LINKS+=("$LINK"); fi
     mkdir -p -- "$BACKUP_DIR"
     mv -- "$DEST" "$BACKUP_DIR/$BACKUP_NAME"
     BACKED_UP+=("$skill")

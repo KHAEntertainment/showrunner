@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SuiteParityTests(unittest.TestCase):
     def test_plugin_layout(self):
-        manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())
+        manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "dev")
         self.assertCountEqual(manifest["skills"], ["./skills/dev", "./skills/readme-authoring"])
         self.assertCountEqual(
@@ -39,17 +39,19 @@ class SuiteParityTests(unittest.TestCase):
             env.pop("DEV_INSTALL_FAIL_AT", None)
             result = subprocess.run(command, cwd=source, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            manifest = json.loads((source / ".claude-plugin/plugin.json").read_text())
+            manifest = json.loads((source / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
             expected = set()
             for path in manifest["skills"]:
                 name = Path(path).name
                 dest = config / "skills" / (name if name == "dev" else "dev-" + name)
                 expected.add(dest.name)
                 self.assertTrue((home / ".agents/skills" / dest.name).samefile(dest))
-                for file in (source / path).rglob("*"):
-                    if file.is_file():
-                        stamped = file.read_bytes().replace(b"${CLAUDE_SKILL_DIR}", str(dest).encode())
-                        self.assertEqual((dest / file.relative_to(source / path)).read_bytes(), stamped, file)
+                src = source / path
+                files = {p.relative_to(src) for p in src.rglob("*") if p.is_file()}
+                self.assertEqual({p.relative_to(dest) for p in dest.rglob("*") if p.is_file()}, files)
+                for relative in sorted(files):
+                    stamped = (src / relative).read_bytes().replace(b"${CLAUDE_SKILL_DIR}", str(dest).encode())
+                    self.assertEqual((dest / relative).read_bytes(), stamped, relative)
             self.assertEqual({p.name for p in (config / "skills").iterdir()}, expected)
 
     @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "requires POSIX Bash")

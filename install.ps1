@@ -383,10 +383,24 @@ function Set-SkillStamp([string]$Root, [string]$targetAbs) {
     Write-Host "Stamped $stampedCount files with $targetAbs"
 }
 
+# Resolve relative targets from the link's directory without requiring the
+# destination to exist. Both installation and removal use this comparison.
+function Get-AgentsLinkTargetPath($Link) {
+    $raw = [string](@($Link.Target)[0])
+    if (-not $raw) { return $null }
+    return [IO.Path]::GetFullPath($raw, [IO.Path]::GetDirectoryName($Link.FullName))
+}
+
+function Test-AgentsLinkTarget([string]$Actual, [string]$Expected) {
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $separators = [char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    return [string]::Equals($Actual.TrimEnd($separators), $Expected.TrimEnd($separators), $comparison)
+}
+
 try {
-    New-Item -ItemType Directory -Force -Path $targetParent | Out-Null
-    $parentAbs = (Resolve-Path -LiteralPath $targetParent).ProviderPath
     if (-not $Uninstall) {
+        New-Item -ItemType Directory -Force -Path $targetParent | Out-Null
+        $parentAbs = (Resolve-Path -LiteralPath $targetParent).ProviderPath
         New-Item -ItemType Directory -Path $stage | Out-Null
         $stageCreated = $true
         Export-ValidatedPayload $stage
@@ -400,14 +414,16 @@ try {
     if ($env:DEV_INSTALL_FAIL_AT -eq "after-stage") { throw "Injected failure after stage." }
 
     foreach ($skill in $skills) {
-        if (-not (Test-Path -LiteralPath $skill.Destination)) { continue }
         if ($Uninstall -and $skill.Link) {
             $link = Get-Item -LiteralPath $skill.Link -Force -ErrorAction SilentlyContinue
-            $absolute = Join-Path $parentAbs (Split-Path $skill.Destination -Leaf)
-            if ($link -and $link.LinkType -and ([string]@($link.Target)[0] -ceq $absolute)) {
-                $ownedLinks += $link
+            if ($link -and $link.LinkType -in "Junction", "SymbolicLink") {
+                $absolute = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($skill.Destination)
+                if (Test-AgentsLinkTarget (Get-AgentsLinkTargetPath $link) $absolute) {
+                    $ownedLinks += $link
+                }
             }
         }
+        if (-not (Test-Path -LiteralPath $skill.Destination)) { continue }
         New-Item -ItemType Directory -Force -Path $backup | Out-Null
         Move-Item -LiteralPath $skill.Destination -Destination (Join-Path $backup $skill.Backup)
         $backedUp += $skill
@@ -491,10 +507,13 @@ function Set-AgentsSkillLink([string]$agentsLinkPath, [string]$targetAbs) {
             $oldTarget = [string](@($existing.Target)[0])
             # Test-Path on the link itself reports true for a dangling link on
             # PowerShell 7, so test the target it names (relative to the link).
-            $oldTargetPath = if ([IO.Path]::IsPathRooted($oldTarget)) { $oldTarget } else { Join-Path (Split-Path $agentsLinkPath -Parent) $oldTarget }
+            $oldTargetPath = Get-AgentsLinkTargetPath $existing
+            if (-not $oldTargetPath) {
+                Write-Warning "Codex discovery link not changed: cannot read target of $agentsLinkPath"
+                return
+            }
             if (Test-Path -LiteralPath $oldTargetPath) {
-                $comparison = if ($onWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-                if ([string]::Equals($oldTarget.TrimEnd("\", "/"), $targetAbs.TrimEnd("\", "/"), $comparison)) {
+                if (Test-AgentsLinkTarget $oldTargetPath $targetAbs) {
                     Write-Host "Codex discovery link: up to date: $agentsLinkPath -> $oldTarget"
                 }
                 else {
