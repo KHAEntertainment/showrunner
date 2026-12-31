@@ -457,7 +457,12 @@ catch {
 }
 
 if ($Uninstall) {
-    foreach ($link in $ownedLinks) { $link.Delete() }
+    foreach ($link in $ownedLinks) {
+        # Moving the backup leaves a dangling directory link. On Unix,
+        # DirectoryInfo.Delete() can no longer resolve it, so unlink as a file.
+        if ($IsWindows) { $link.Delete() }
+        else { [IO.File]::Delete($link.FullName) }
+    }
     if (Test-Path -LiteralPath $backup) { Write-Host "Uninstalled to $backup" }
     return
 }
