@@ -3,10 +3,13 @@
 Covers Issue #259:
 - Reads the check-ownership table in PROJECT_CONTEXT.md (Verification Gate
   section) and extracts every backticked job name cited after "job"/"jobs"
-  in the Executor (owner) column.
+  across every column of its data rows, ignoring "job"/"jobs" words inside
+  inline code spans.
 - Extracts job-level `name:` entries (4-space indentation under `jobs:`) from
   `.github/workflows/*.yml` using the standard library only.
-- Compares matrix job names on their non-empty fixed prefix before `${{`.
+- Compares matrix job names (`${{ matrix.* }}` / `${{ matrix[...] }}`) on
+  their non-empty fixed prefix before the expression; non-matrix expressions
+  require an exact match.
 - Fails non-vacuously if the table, citations, or workflow job names are absent.
 """
 
@@ -23,13 +26,19 @@ ROOT = Path(__file__).resolve().parents[1]
 SECTION_HEADING_RE = re.compile(r"^##\s+Verification Gate\s*$", re.MULTILINE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
 SEPARATOR_ROW_RE = re.compile(r"^[\s|:-]+$")
-# Match a "job"/"jobs" citation followed by one or more backticked names joined
-# by commas and/or "and"/"or", stopping before unrelated prose or inline code.
-JOB_CITATION_RE = re.compile(
-    r"\bjobs?\s+`[^`\n]+`(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)`[^`\n]+`)*",
+# Prose (outside backticks) ending with "job"/"jobs" immediately introduces a
+# backticked job name; consecutive names may be separated by commas and/or
+# "and"/"or".
+JOB_PREFIX_RE = re.compile(r"\bjobs?\s+$", re.IGNORECASE)
+JOB_LIST_SEP_RE = re.compile(
+    r"^\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)$",
     re.IGNORECASE,
 )
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
+EXPR_RE = re.compile(r"\$\{\{.*?\}\}")
+MATRIX_EXPR_RE = re.compile(
+    r"^\$\{\{\s*matrix(?:\.[A-Za-z0-9_.-]+|\[[^\]]+\])\s*\}\}$"
+)
 # Workflow job-level name: entries are indented by exactly 4 spaces under jobs:.
 JOB_NAME_RE = re.compile(r"^ {4}name:\s*(.+?)\s*$")
 
@@ -43,7 +52,20 @@ def _split_markdown_row(line: str) -> list[str]:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", stripped)]
 
 
-def _extract_ownership_executor_cells(markdown: str) -> list[str]:
+def _tokenize_inline_code(text: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    for match in BACKTICK_RE.finditer(text):
+        if match.start() > pos:
+            tokens.append(("text", text[pos : match.start()]))
+        tokens.append(("code", match.group(1)))
+        pos = match.end()
+    if pos < len(text):
+        tokens.append(("text", text[pos:]))
+    return tokens
+
+
+def _extract_ownership_table_cells(markdown: str) -> list[str]:
     heading = SECTION_HEADING_RE.search(markdown)
     if heading is None:
         raise ValueError("Missing '## Verification Gate' section in PROJECT_CONTEXT.md")
@@ -65,35 +87,49 @@ def _extract_ownership_executor_cells(markdown: str) -> list[str]:
     if len(table_lines) < 2:
         raise ValueError("Missing check-ownership table in Verification Gate section")
 
-    headers = _split_markdown_row(table_lines[0])
-    executor_idx = next(
-        (idx for idx, cell in enumerate(headers) if "executor" in cell.lower()),
-        None,
-    )
-    if executor_idx is None:
-        raise ValueError("Check-ownership table is missing an 'Executor' column")
-
     cells: list[str] = []
     for line in table_lines[1:]:
         if SEPARATOR_ROW_RE.match(line):
             continue
-        row = _split_markdown_row(line)
-        if executor_idx >= len(row):
-            raise ValueError(
-                f"Check-ownership table row has {len(row)} columns, expected > {executor_idx}"
-            )
-        cells.append(row[executor_idx])
+        cells.extend(_split_markdown_row(line))
     return cells
+
+
+def _extract_cited_job_names_from_cell(cell: str) -> list[str]:
+    tokens = _tokenize_inline_code(cell)
+    cited: list[str] = []
+    idx = 0
+    while idx + 1 < len(tokens):
+        kind, value = tokens[idx]
+        next_kind, next_value = tokens[idx + 1]
+        if kind == "text" and next_kind == "code" and JOB_PREFIX_RE.search(value):
+            name = next_value.strip()
+            if name:
+                cited.append(name)
+            idx += 2
+            while idx + 1 < len(tokens):
+                sep_kind, sep_value = tokens[idx]
+                item_kind, item_value = tokens[idx + 1]
+                if (
+                    sep_kind == "text"
+                    and item_kind == "code"
+                    and JOB_LIST_SEP_RE.match(sep_value)
+                ):
+                    item_name = item_value.strip()
+                    if item_name:
+                        cited.append(item_name)
+                    idx += 2
+                else:
+                    break
+            continue
+        idx += 1
+    return cited
 
 
 def extract_cited_job_names(markdown: str) -> list[str]:
     cited: list[str] = []
-    for cell in _extract_ownership_executor_cells(markdown):
-        for citation in JOB_CITATION_RE.finditer(cell):
-            for backtick_match in BACKTICK_RE.finditer(citation.group(0)):
-                name = backtick_match.group(1).strip()
-                if name:
-                    cited.append(name)
+    for cell in _extract_ownership_table_cells(markdown):
+        cited.extend(_extract_cited_job_names_from_cell(cell))
     return cited
 
 
@@ -124,8 +160,11 @@ def extract_workflow_job_names(workflows_dir: Path) -> list[str]:
 
 
 def job_name_matches(cited: str, defined: str) -> bool:
-    if "${{" in defined:
-        prefix = defined.split("${{", 1)[0]
+    first_expr = EXPR_RE.search(defined)
+    if first_expr is not None:
+        if not MATRIX_EXPR_RE.match(first_expr.group(0)):
+            return cited == defined
+        prefix = defined[: first_expr.start()]
         return bool(prefix) and cited.startswith(prefix)
     return cited == defined
 
@@ -176,15 +215,7 @@ class CiJobNamesTests(unittest.TestCase):
         return cited, defined
 
     def test_ownership_table_jobs_exist(self) -> None:
-        cited, defined = self._assert_ownership_table_jobs_exist(ROOT)
-        self.assertIn("Skill validation", cited)
-        self.assertIn("Shell validation", cited)
-        self.assertIn("Packaging validation", cited)
-        self.assertIn("Bash installer (ubuntu-latest)", cited)
-        self.assertIn("Bash installer (macos-latest)", cited)
-        self.assertIn("PowerShell installer", cited)
-        self.assertIn("Strict plugin validation", cited)
-        self.assertGreaterEqual(len(defined), 6)
+        self._assert_ownership_table_jobs_exist(ROOT)
 
     def test_unknown_job_name_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -262,6 +293,57 @@ class CiJobNamesTests(unittest.TestCase):
             self.assertFalse(job_name_matches("Anything", "${{ matrix.os }}"))
             self.assertFalse(job_name_matches("Skill", "Skill validation"))
 
+    def test_non_matrix_expression_does_not_prefix_match(self) -> None:
+        self.assertFalse(
+            job_name_matches("Skill validation", "Skill ${{ github.event_name }}")
+        )
+        self.assertFalse(
+            job_name_matches("Skill validation", "Skill ${{ vars.TARGET }}")
+        )
+        self.assertFalse(
+            job_name_matches("Skill validation", "Skill ${{ inputs.env }}")
+        )
+        self.assertFalse(
+            job_name_matches("Skill validation", "Skill ${{ matrix.os")
+        )
+        self.assertTrue(
+            job_name_matches("Skill ubuntu", "Skill ${{ matrix['os'] }}")
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fixture(
+                root,
+                "\n".join(
+                    [
+                        "## Verification Gate",
+                        "",
+                        "**Check ownership**",
+                        "",
+                        "| Gate commands | Executor (owner) | Evidence consumers cite |",
+                        "| --- | --- | --- |",
+                        "| `cmd` | CI workflow, job `Skill validation` | run |",
+                    ]
+                )
+                + "\n",
+                {
+                    "ci.yml": "\n".join(
+                        [
+                            "name: Verification Gate",
+                            "jobs:",
+                            "  skill:",
+                            "    name: Skill ${{ github.event_name }}",
+                        ]
+                    )
+                    + "\n"
+                },
+            )
+
+            with self.assertRaises(AssertionError) as ctx:
+                self._assert_ownership_table_jobs_exist(root)
+
+            self.assertIn("Skill validation", str(ctx.exception))
+
     def test_multiple_jobs_and_citations_ignore_other_inline_code(self) -> None:
         markdown = "\n".join(
             [
@@ -271,15 +353,23 @@ class CiJobNamesTests(unittest.TestCase):
                 "",
                 "| Gate commands | Executor (owner) | Evidence consumers cite |",
                 "| --- | --- | --- |",
-                "| `cmd` with job `Not a column` | PR CI: flag `ignored-flag`; jobs `Alpha`, `Beta`, and `Gamma` or `Delta`; tag `vX.Y.Z`; Release Gate: job `Epsilon`; label `run-installer-tests` | run `ignored-cite` |",
-                "| `none` | The `job` runner uses `not-a-job` | run |",
+                "| `cmd` with job `Gate column job` | PR CI: flag `ignored-flag`; jobs `Alpha`, `Beta`, and `Gamma` or `Delta`; tag `vX.Y.Z`; Release Gate: job `Epsilon`; label `run-installer-tests` | run `ignored-cite`, job `Evidence column job` |",
+                "| `check job` `code-job-arg` and `run job ` `code-job-space` | The `job` runner uses `not-a-job` | run |",
             ]
         ) + "\n"
 
-        self.assertEqual(
-            extract_cited_job_names(markdown),
-            ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"],
-        )
+        expected = [
+            "Gate column job",
+            "Alpha",
+            "Beta",
+            "Gamma",
+            "Delta",
+            "Epsilon",
+            "Evidence column job",
+        ]
+        extracted = extract_cited_job_names(markdown)
+        self.assertEqual(len(extracted), 7)
+        self.assertEqual(extracted, expected)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -309,9 +399,61 @@ class CiJobNamesTests(unittest.TestCase):
                 self._assert_ownership_table_jobs_exist(root)
 
             message = str(ctx.exception)
-            self.assertIn("Epsilon", message)
-            for ignored in ("ignored-flag", "vX.Y.Z", "run-installer-tests", "Not a column", "not-a-job"):
+            for missing_name in ("Gate column job", "Epsilon", "Evidence column job"):
+                self.assertIn(missing_name, message)
+            for ignored in (
+                "ignored-flag",
+                "vX.Y.Z",
+                "run-installer-tests",
+                "ignored-cite",
+                "code-job-arg",
+                "code-job-space",
+                "not-a-job",
+            ):
                 self.assertNotIn(ignored, message)
+
+    def test_synchronized_renamed_table_and_workflows_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fixture(
+                root,
+                "\n".join(
+                    [
+                        "## Verification Gate",
+                        "",
+                        "**Check ownership**",
+                        "",
+                        "| Gate commands | Executor (owner) | Evidence consumers cite |",
+                        "| --- | --- | --- |",
+                        "| `cmd` | CI workflow, job `Renamed check` | run |",
+                        "| `pkg` | Release workflow, jobs `Renamed matrix (linux)`, `Renamed matrix (macos)` | run |",
+                    ]
+                )
+                + "\n",
+                {
+                    "ci.yml": "\n".join(
+                        [
+                            "name: CI",
+                            "jobs:",
+                            "  check:",
+                            "    name: Renamed check",
+                            "  matrix:",
+                            "    name: Renamed matrix (${{ matrix.os }})",
+                        ]
+                    )
+                    + "\n"
+                },
+            )
+
+            cited, defined = self._assert_ownership_table_jobs_exist(root)
+            self.assertEqual(
+                cited,
+                ["Renamed check", "Renamed matrix (linux)", "Renamed matrix (macos)"],
+            )
+            self.assertEqual(
+                defined,
+                ["Renamed check", "Renamed matrix (${{ matrix.os }})"],
+            )
 
     def test_empty_citations_fails_non_vacuously(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
