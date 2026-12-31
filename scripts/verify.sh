@@ -92,6 +92,7 @@ run_check 'ShellCheck' shellcheck install.sh tests/test-install.sh tests/migrati
 run_check 'Installer syntax' bash -n install.sh
 run_check 'Verification script syntax' bash -n scripts/verify.sh
 run_check 'Skill validation' python3 scripts/validate_skill.py
+run_check 'Contract fixture digests' python3 scripts/check_contract_digests.py
 export PYTHONDONTWRITEBYTECODE=1
 run_check 'Python tests' python3 -m unittest discover -s tests -p 'test_*.py'
 run_check 'Bash installer tests' bash tests/test-install.sh

@@ -187,21 +187,21 @@ class VerifyScriptTests(GateHarness, unittest.TestCase):
     def test_all_checks_pass(self):
         result = self.run_gate(shellcheck=0, pwsh=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("11 passed, 0 failed, 0 did-not-run, 0 optional skipped", result.stdout)
+        self.assertIn("12 passed, 0 failed, 0 did-not-run, 0 optional skipped", result.stdout)
         self.assertIn("GATE PASSED", result.stdout)
 
     def test_missing_check_cannot_pass_when_all_executed_checks_pass(self):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("NOT RUN (did-not-run): ShellCheck (exit 127)", result.stdout)
-        self.assertIn("9 passed, 0 failed, 1 did-not-run", result.stdout)
+        self.assertIn("10 passed, 0 failed, 1 did-not-run", result.stdout)
         self.assertNotIn("GATE PASSED", result.stdout)
 
     def test_nonexecutable_check_did_not_run(self):
         result = self.run_gate(shellcheck=0, executable=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("NOT RUN (did-not-run): ShellCheck (exit 126)", result.stdout)
-        self.assertIn("9 passed, 0 failed, 1 did-not-run", result.stdout)
+        self.assertIn("10 passed, 0 failed, 1 did-not-run", result.stdout)
 
     def test_real_failure_is_failed_and_later_checks_still_run(self):
         result = self.run_gate(shellcheck=1)
@@ -209,7 +209,7 @@ class VerifyScriptTests(GateHarness, unittest.TestCase):
         self.assertIn("FAILED: ShellCheck (exit 1)", result.stdout)
         self.assertNotIn("NOT RUN", result.stdout)
         self.assertIn("PASSED: Claude plugin validation (exit 0)", result.stdout)
-        self.assertIn("9 passed, 1 failed, 0 did-not-run", result.stdout)
+        self.assertIn("10 passed, 1 failed, 0 did-not-run", result.stdout)
 
     def test_absent_optional_powershell_skip_is_visible(self):
         result = self.run_gate(shellcheck=0)
@@ -450,6 +450,12 @@ class VerifyScriptCommandOrderTests(GateHarness, unittest.TestCase):
         result = self.run_gate(shellcheck=0, pwsh=True)
         self.assertIn(["python3", "scripts/validate_skill.py"], result.invocations)
 
+    def test_contract_digests_command_argv(self):
+        result = self.run_gate(shellcheck=0, pwsh=True)
+        self.assertIn(
+            ["python3", "scripts/check_contract_digests.py"], result.invocations
+        )
+
     def test_unittest_discovery_command_argv(self):
         result = self.run_gate(shellcheck=0, pwsh=True)
         self.assertIn(
@@ -496,6 +502,7 @@ class VerifyScriptCommandOrderTests(GateHarness, unittest.TestCase):
             ["bash", "-n", "install.sh"],
             ["bash", "-n", "scripts/verify.sh"],
             ["python3", "scripts/validate_skill.py"],
+            ["python3", "scripts/check_contract_digests.py"],
             ["python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
             ["bash", "tests/test-install.sh"],
             ["scripts/check_plugin_root.sh"],
