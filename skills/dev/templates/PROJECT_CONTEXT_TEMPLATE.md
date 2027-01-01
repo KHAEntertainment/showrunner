@@ -64,13 +64,13 @@ fix: {}
 prototype: {}
 qa:
   harness: codex
-  permission_mode: supervised
+  permission_mode: full_access
 review:
   harness: codex
-  permission_mode: supervised
+  permission_mode: full_access
 ```
 
-Route precedence is explicit project role → workspace `.traycer/agent-selection-guide.md` → Traycer global selection guide → lead route. `/dev` validates harness, model, profile, reasoning effort, and permission mode before launch. When lead fallback omits a profile, Traycer intentionally uses `last_used`; record `traycer_last_used` in `.agent/dev-state.md`.
+Traycer 2.0 accepts `full_access` (default) and `auto` for `permission_mode`; legacy `supervised` and `auto_accept_edits` values were removed and map to `auto`. Route precedence is explicit project role → workspace `.traycer/agent-selection-guide.md` → Traycer global selection guide → lead route. `/dev` validates harness, model, profile, reasoning effort, and permission mode before launch. When lead fallback omits a profile, Traycer intentionally uses `last_used`; record `traycer_last_used` in `.agent/dev-state.md`.
 
 Do not configure a fictional read-only permission mode. QA/review are read-only SOP roles and must prove they leave no tracked changes. V1 does not route by cost, rate limits, or performance guesses.
 

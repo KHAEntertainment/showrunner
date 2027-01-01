@@ -169,6 +169,7 @@ empty.
 
 One constraint does belong here, because it is a property of this project rather
 than a routing preference: **the lead runs on the harness that invokes `/dev`:
-Claude Code on either backend, or Codex or OpenCode under the Traycer backend
-only (ADR-013).** Worker, QA, and reviewer assignments are provider-neutral and
-may run on whichever harness and model the selection guide selects for them.
+Claude Code on either backend, or Codex, OpenCode, or Antigravity under the
+Traycer backend only (ADR-013).** Worker, QA, and reviewer assignments are
+provider-neutral and may run on whichever harness and model the selection guide
+selects for them.

@@ -312,21 +312,47 @@ class BackendContractTests(unittest.TestCase):
             "--branch",
             "--workspace-entry",
             "--surface gui",
+            "forbidden retired flag",
             "agent create",
             "agent send",
             "--expect-reply",
-            "agent inbox",
             "agent transcript",
             "agent stop",
             "agent archive",
             "response ID",
-            "cursor/page",
+            "5 re-reads",
+            "120 seconds",
             "--carry-uncommitted",
         )
         for token in required:
             self.assertIn(token, adapter)
         self.assertIn("must never use `--carry-uncommitted`", adapter)
         self.assertIn("Codex/OpenCode", adapter)
+
+    def test_traycer2_no_executable_retired_commands_or_supervised_default(self) -> None:
+        """Issue #274: retired Traycer 1.x invocations must not remain executable,
+        and PROJECT_CONTEXT_TEMPLATE.md must not default to removed modes."""
+        adapter = self.read("backends/traycer.md")
+        for block in re.findall(r"```[^\n]*\n(.*?)```", adapter, flags=re.DOTALL):
+            self.assertNotIn("agent inbox", block)
+            self.assertIsNone(re.search(r"agent create[^\n]*--surface\b", block))
+        wrapper = r"traycer_cli\.py\s+"
+        self.assertIsNone(re.search(wrapper + r"agent inbox\b", adapter))
+        self.assertIsNone(re.search(wrapper + r"agent create[^\n`]*--surface\b", adapter))
+        self.assertIn("forbidden retired flag", adapter)
+        for token in (
+            "traycer_create_bot",
+            "traycer_create_worker",
+            "full_access",
+            "auto_accept_edits",
+            "git rev-parse --git-common-dir",
+            "~/.traycer",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, adapter)
+        template = self.read("templates/PROJECT_CONTEXT_TEMPLATE.md")
+        self.assertNotIn("permission_mode: supervised", template)
+        self.assertNotIn("permission_mode: auto_accept_edits", template)
 
     def test_route_precedence_validation_and_last_used(self) -> None:
         adapter = self.read("backends/traycer.md")
@@ -1766,8 +1792,8 @@ class BackendContractTests(unittest.TestCase):
         self.assertIn("outranks the guide in the adapter's resolution order", policy)
         self.assertIn(
             "the lead runs on the harness that invokes `/dev`: Claude Code on "
-            "either backend, or Codex or OpenCode under the Traycer backend "
-            "only (ADR-013).",
+            "either backend, or Codex, OpenCode, or Antigravity under the "
+            "Traycer backend only (ADR-013).",
             policy,
         )
         # The retired Claude-only wording must not come back (Issue #90).
@@ -2472,7 +2498,7 @@ class SuppliedIdentityContractTests(unittest.TestCase):
         ):
             with self.subTest(step=step):
                 self.assertIn(f"{WRAPPER_ROUTE} {step}", adapter)
-        for step in ("agent inbox", "agent transcript", "agent stop", "agent archive"):
+        for step in ("agent configure", "agent transcript", "agent stop", "agent archive"):
             with self.subTest(step=step):
                 self.assertIn(step, adapter)
         self.assertIn("means that route", adapter)
@@ -2758,7 +2784,7 @@ class MultiHarnessContractTests(unittest.TestCase):
         )
 
     def test_adr_013_pinned_heading_and_decision_in_architecture(self) -> None:
-        """Issue #90: ADR-013 must keep its heading and its scope sentence."""
+        """Issue #90 / #274: ADR-013 must keep its heading, scope sentence, and Antigravity amendment."""
         architecture = self.read("docs/architecture.md")
         self.assertIn(
             "## ADR-013 — Non-Claude leads run the same payload under the Traycer backend",
@@ -2769,6 +2795,14 @@ class MultiHarnessContractTests(unittest.TestCase):
             "**under the Traycer backend only**",
             architecture,
         )
+        for token in (
+            "Antigravity (`antigravity`, Traycer chat/GUI)",
+            "`backend_source: detected`",
+            "`continuity: fallback`",
+            "pending WP-4",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, architecture)
 
     def test_capability_checklist_subsection_in_contract(self) -> None:
         """Issue #58: all four checklist items and the pinned remedy sentence
@@ -2832,7 +2866,7 @@ class RecoverySpecificationExamples(unittest.TestCase):
     `SwapTimeEvidenceTests`, so the model and the prose cannot drift apart
     silently. If a shipped reducer is ever added, point these at it.
 
-    The model follows the prose strictly: exactly two bounded inbox reads
+    The model follows the prose strictly: exactly two bounded transcript reads
     (the new lead's own and the one for `dispatched_by`) and a response ID that
     matches in full, never as a substring or prefix.
     """
@@ -2842,7 +2876,7 @@ class RecoverySpecificationExamples(unittest.TestCase):
     NEW_LEAD = "new-lead-2"
     RESPONSE_ID = "637a6bab-ca78-4b93-85cd-cac46f64a67d"
     DISPATCHED_AT = 100
-    INBOX_READS = 2  # traycer.md condition 2: "Both inbox reads"
+    INBOX_READS = 2  # traycer.md condition 2: "Both transcript reads"
 
     def read(self, relative: str) -> str:
         return (SKILL / relative).read_text(encoding="utf-8")
@@ -3067,12 +3101,12 @@ class SwapTimeEvidenceTests(unittest.TestCase):
         for token in (
             "**Swap-time evidence (after a lead change only).**",
             "A worker entry with no `dispatched_by` fails this condition",
-            "Both inbox reads ended `completed` with no correlated reply",
+            "Both transcript reads ended `completed` with no correlated reply in the new lead's transcript",
             "A read that ended `stalled`, `page_cap`, or `time_bound` stays `truncated`",
             "the swap rule never upgrades a truncated read",
             "comes from the lane's recorded `agent_id`",
             "was sent after the recorded `dispatched_at`",
-            "That is the new lead's own bounded inbox read and the bounded `agent inbox --agent-id <dispatched_by> --json` read.",
+            "That is the new lead's own bounded `agent transcript --agent-id <lead-agent-id> --json` read and the bounded `agent transcript --agent-id <dispatched_by> --json` read.",
             "contains the recorded `communication_response_id` verbatim and in full",
             "a prefix, a different id, or a paraphrase does not match",
             "A message from any other agent that quotes the id",
@@ -3101,7 +3135,7 @@ class SwapTimeEvidenceTests(unittest.TestCase):
         swap = document.index("**Swap-time evidence (after a lead change only).**")
         self.assertLess(absent, swap)
         self.assertIn(
-            "an inbox read that ended `completed` with no correlated reply, and would therefore record `absent`, consults the swap-time evidence rule below",
+            "an observation read that ended `completed` with no correlated reply, and would therefore record `absent`, consults the swap-time evidence rule below",
             document,
         )
         self.assertIn(

@@ -149,9 +149,9 @@ ROUTING_SECTION_BODY = (
     "That is why this section stays empty. One constraint does belong here, "
     "because it is a property of this project rather than a routing "
     "preference: **the lead runs on the harness that invokes `/dev`: Claude "
-    "Code on either backend, or Codex or OpenCode under the Traycer backend "
-    "only (ADR-013).** Worker, QA, and reviewer assignments are "
-    "provider-neutral and may run on whichever harness and model the "
+    "Code on either backend, or Codex, OpenCode, or Antigravity under the "
+    "Traycer backend only (ADR-013).** Worker, QA, and reviewer assignments "
+    "are provider-neutral and may run on whichever harness and model the "
     "selection guide selects for them."
 )
 
@@ -1123,6 +1123,11 @@ def main() -> int:
         "never inferred",
         "identity_verification",
         "are not evidence of the caller's identity",
+        # Issue #274: Traycer 2.0 removed `--surface` from `agent create`.
+        # `--surface gui` stays pinned because
+        # `test_no_baseline_policy_token_is_ever_removed` forbids dropping a
+        # baseline token; `traycer.md` now carries it as the forbidden retired
+        # flag rather than an executable option.
         "--surface gui",
         "--expect-reply",
         "--workspace-entry",
