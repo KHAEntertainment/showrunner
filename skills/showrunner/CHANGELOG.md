@@ -89,7 +89,7 @@ Owner-approved queue, walked item by item in the Foreman revision lane (`roadmap
 - **Init on a pre-filled config** (`phases/init.md`): groups shown as "keep or change"; when the owner is not at the chat, a TODO-free group stands and `init-config-confirm` goes to pending decisions. (Seen during a pre-filled project init.)
 - **Preflight check 1** passes the foreman folder's own `.git` first, so a foreman folder named after the app no longer fails. Tested both ways on a scratch copy.
 - **Retire step 6**: the predecessor deletes its shells **and relinquishes its own role claims**; only the claiming agent can relinquish. Step 1's packet request warns it; no archive until it confirms (`archive_pending`). Packet template section 7 records it.
-- **Round-1 review fixes.** Sweep closes are allowed from the first audit; the three-audit gate covers reopening only (owner, 2026-10-08). `install-skill.sh` installs `git archive HEAD` and refuses uncommitted tracked changes, so untracked handoffs and the ignored graft cache never ship. The GitHub bridge uses `last_scan` (a timestamp) as its watermark and skips issues already in `bridged` or `left`, so same-day rescans neither re-comment nor re-notify. `status` retries a pending archive and names it as a blocker.
+- **Round-1 review fixes.** Sweep closes are allowed from the first audit; the three-audit gate covers reopening only (owner, 2026-10-08). `install-skill.sh` (retired when packaged under the `dev` suite; superseded by repo `install.sh` / `install.ps1`) installs `git archive HEAD` and refuses uncommitted tracked changes, so untracked handoffs and the ignored graft cache never ship. The GitHub bridge uses `last_scan` (a timestamp) as its watermark and skips issues already in `bridged` or `left`, so same-day rescans neither re-comment nor re-notify. `status` retries a pending archive and names it as a blocker.
 
 - **Ledger size rule.** `state.md` stays under 24 KB: the newest 30 log entries stay, older ones move to `.foreman/log/<date>.md` via `scripts/trim-ledger.sh` (append-only, dry run by default, never touches the frontmatter); entries at most 300 characters, pointing to where the detail lives; frontmatter holds live state only. Trim at every `status`. Preflight check 9 warns above 32 KB and counts entries over 400 characters. (The first foreman's ledger reached 129 KB in two days; a trial trim of a copy took it to 21 KB with all 246 entries preserved.)
 
@@ -100,7 +100,7 @@ Owner-approved queue, walked item by item in the Foreman revision lane (`roadmap
 - **`/foreman init`** (`phases/init.md`) plus `scripts/init-project.sh`: a new foreman folder with config skeleton, memory routing and a seeded ledger.
 - **Memory is declared** (`memory.system`: claude-mem, none, other); every memory check warns, never blocks.
 - Preflight check 0 (config complete, named after its folder); checks 1, 2, 5d, 8 still block.
-- `scripts/project.sh` (read one config field), `scripts/install-skill.sh` (side-by-side or replacing install with backup).
+- `scripts/project.sh` (read one config field); historical standalone `scripts/install-skill.sh` (retired when packaged under the `dev` suite; superseded by repo `install.sh` / `install.ps1`).
 - Shared surfaces, evidence rules, hazards, brief rules and owner-only topics come from the config; ledger template, charter section 6 and the orchestrator brief are generated from it.
 - Memory mode wording neutralized (no tracker or project named; examples use placeholder keys); concept ids unchanged.
 - Preflight check 7: an expected milestone missing from the tracker still blocks (as in 0.1.x); extra tracker milestones (e.g. `RETIRED`) only warn.
@@ -117,7 +117,7 @@ Owner-approved queue, walked item by item in the Foreman revision lane (`roadmap
 - **Harness portability.** A seat swap (Traycer moving the session to Codex or OpenCode) is treated like a compaction: preflight, ledger, latest status. `compactions + seat_swaps` of two triggers rotation. Orchestrators count seat swaps toward their staged retirement too.
 - Preflight takes `FOREMAN_HARNESS`; off Claude the memory checks warn, and a line says this session's notes go to the main worker. (Finding while building: the script checks the worker's configuration, so it would not have stopped the foreman off Claude; the real effect is where that session's notes go.)
 - Watchdog: `/loop` on Claude only; elsewhere it is off, the owner is told once, and `status` runs a quiet intake first.
-- `scripts/link-harnesses.sh`: symlinks the skill into `~/.agents/skills` (Codex) and `~/.config/opencode/skills` (OpenCode), dry run by default.
+- Historical standalone `scripts/link-harnesses.sh` (retired when packaged under the `dev` suite; superseded by discovery links from repo `install.sh` / `install.ps1`).
 - `$ARGUMENTS` fallback note for harnesses that do not substitute it.
 
 ## 0.2.0 (staged 2026-10-08)

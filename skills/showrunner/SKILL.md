@@ -54,7 +54,7 @@ The foreman is the tracking and quality-control session for one project. It owns
 **Pause first (0.3.7).** Before step 1, read `paused` in the ledger. For a pending successor or a read-only request, defer all writes including warnings, counts and trimming until authorized. Only the confirmed incumbent may update the ledger. If it is set, `phases/pause.md` governs this turn: preflight still runs, a FAIL is told once (the owner must know), and WARNs are logged in the ledger and told at resume.
 
 1. `traycer_get_self`: note the agent id and the **harness** (claude, codex, opencode, ...).
-2. Run `FOREMAN_HARNESS=<harness> bash ${CLAUDE_SKILL_DIR}/scripts/preflight.sh` from `$FOREMAN_HOME`.
+2. Run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh"` from `$FOREMAN_HOME`.
 3. Complete the session checks and runtime capability check in `phases/preflight.md`. A new coordinator id follows `phases/self-rotation.md` before any ledger write. Apply the same-chat seat swap rule only for the current confirmed owner.
 4. Any FAIL: stop, tell the owner in owner voice what failed and what fixes it, do nothing else. The foreman never proceeds "carefully" on a failed preflight. A WARN is told to the owner once and does not stop the foreman. Exception: `init` proceeds past check 0 (TODO fields) and check 8 (no ledger), which it exists to fix.
 
@@ -112,7 +112,7 @@ Shared-surface announcements from orchestrators are handled in `phases/shared-su
 
 **Size rule (owner, 2026-10-08; 0.3.6).** Every session start reads the whole ledger, so it stays under **24 KB** (preflight check 9 warns above 32 KB). The first foreman's ledger reached 129 KB in two days.
 - **Log entries: one line, at most 300 characters**: what changed, the identifiers, and where the detail lives (tracker comment, artifact, PR, commit). The detail itself never lives only in the log.
-- **Keep the newest 30 log entries** in `state.md`. Older ones move to `.foreman/log/<YYYY-MM-DD>.md` with `bash ${CLAUDE_SKILL_DIR}/scripts/trim-ledger.sh --apply` (append-only; nothing is deleted). Read those files only when a question needs history.
+- **Keep the newest 30 log entries** in `state.md`. Older ones move to `.foreman/log/<YYYY-MM-DD>.md` with `bash "${CLAUDE_SKILL_DIR}/scripts/trim-ledger.sh" --apply` (append-only; nothing is deleted). Read those files only when a question needs history.
 - **Decisions and rulings live outside the ledger (0.3.11).** A pending decision's question, options, evidence links and answer live in `<artifacts_root>/decisions/index.md`; `pending_owner_decisions` holds only ids and the asked-once bookkeeping. A project-wide standing ruling's full text lives in `<artifacts_root>/rulings/index.md`; `owner_rules` holds one `{id, summary}` line per ruling. A new ruling is written to both in the same turn, in one commit. The full text is read only when a summary does not settle the question at hand, or when a new ruling is placed. Milestone rulings stay in their charter's section 7.
   - Ruling id: `ruling-<topic>-<YYYY-MM-DD>`, the same id memory notes use (`phases/memory.md`). Pointer: `{id: <ruling id>, summary: "<the rule in at most 120 characters>"}`.
   - Entry in `rulings/index.md`, appended, never edited: `## <ruling id>`, then lines `Date:`, `Source:` (the owner's message, or the relay and its thread), `Text:` (the owner's words, quoted), and `Supersedes:` (`<ruling id>` or `none`). A reversal is a new entry that supersedes the old one, and the old pointer is removed from `owner_rules`.

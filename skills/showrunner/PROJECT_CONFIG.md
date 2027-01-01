@@ -1,6 +1,6 @@
 # `.foreman/project.json`
 
-One skill, many coordinator folders. Each coordinator folder (`~/foreman/<name>/`) carries `.foreman/project.json` with everything project-specific; the skill reads it and never names a project. Worked example: `examples/example.project.json`. Read a field from a script with `bash ${CLAUDE_SKILL_DIR}/scripts/project.sh <dotted.path>`.
+One skill, many coordinator folders. Each coordinator folder (`~/foreman/<name>/`) carries `.foreman/project.json` with everything project-specific; the skill reads it and never names a project. Worked example: `examples/example.project.json`. Read a field from a script with `bash "${CLAUDE_SKILL_DIR}/scripts/project.sh" <dotted.path>`.
 
 | Field | Required | Meaning |
 |---|---|---|

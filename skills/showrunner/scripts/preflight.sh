@@ -26,7 +26,7 @@ field() { FOREMAN_PROJECT_FILE="$PROJECT_FILE" bash "$SKILL_DIR/scripts/project.
 # 0. Project config present, valid, complete, and named after this folder
 label="$(basename "$FOREMAN_HOME")"
 if [ ! -f "$PROJECT_FILE" ]; then
-  failc 0 "no $PROJECT_FILE; run scripts/init-project.sh <name>, then /foreman init in that folder"
+  failc 0 "no $PROJECT_FILE; run scripts/init-project.sh <name>, then /dev:showrunner init (or manual dev-showrunner skill) in that folder"
   printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
 fi
 verdict="$(python3 -I - "$PROJECT_FILE" "$label" <<'PY'
@@ -80,14 +80,33 @@ else
     # Compared lowercased, without a trailing slash or .git (GitHub slugs are case-insensitive).
     # Known gap: an app checkout whose origin remote was removed passes here; path patterns do not see it either.
     origin="$(git -C "$FOREMAN_HOME" remote get-url origin 2>/dev/null || true)"
+    safe_origin="$(python3 -I - "$origin" <<'PY'
+import sys
+from urllib.parse import urlsplit
+raw = sys.argv[1].strip()
+if not raw:
+    print("")
+elif "://" in raw:
+    p = urlsplit(raw)
+    host = p.hostname or ""
+    if p.port:
+        host = f"{host}:{p.port}"
+    print(f"{host}{p.path}" if host else p.path)
+elif "@" in raw and ":" in raw.split("@", 1)[1]:
+    _, rest = raw.split("@", 1)
+    print(rest.replace(":", "/", 1))
+else:
+    print(raw)
+PY
+)"
     slug="$(field repo.github)"
-    lo_origin="$(printf '%s' "$origin" | tr '[:upper:]' '[:lower:]' | sed -e 's:/*$::' -e 's:\.git$::')"
+    lo_origin="$(printf '%s' "$safe_origin" | tr '[:upper:]' '[:lower:]' | sed -e 's:/*$::' -e 's:\.git$::')"
     lo_slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
     if [ -z "$slug" ]; then
-      warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: ${origin:-none})"
-    elif [ -n "$origin" ] && case "$lo_origin" in *"$lo_slug") true ;; *) false ;; esac; then
-      failc 1 "the foreman folder is the app checkout (origin $origin is $slug)"
-    elif [ -z "$origin" ]; then
+      warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: ${safe_origin:-none})"
+    elif [ -n "$safe_origin" ] && case "$lo_origin" in *"$lo_slug") true ;; *) false ;; esac; then
+      failc 1 "the foreman folder is the app checkout (origin $safe_origin is $slug)"
+    elif [ -z "$safe_origin" ]; then
       pass 1 "git common dir is $abs (own repo, no origin remote)"
     else
       pass 1 "git common dir is $abs (own repo)"
@@ -174,7 +193,7 @@ esac
 if [ -f "$FOREMAN_HOME/.foreman/state.md" ]; then
   pass 8 "ledger present: $FOREMAN_HOME/.foreman/state.md"
 else
-  failc 8 "ledger missing; run /foreman init (it seeds the ledger from templates/FOREMAN_STATE_TEMPLATE.md)"
+  failc 8 "ledger missing; run /dev:showrunner init (or manual dev-showrunner skill; it seeds the ledger from templates/FOREMAN_STATE_TEMPLATE.md)"
 fi
 
 # 9. Ledger size (0.3.6): warn, never block

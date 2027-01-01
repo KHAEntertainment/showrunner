@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Installs the English /dev personal Skill for Claude Code on Windows.
 

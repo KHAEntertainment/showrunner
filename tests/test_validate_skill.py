@@ -787,13 +787,17 @@ class ListedSkillsTests(unittest.TestCase):
         )
 
     def test_showrunner_required_file_missing_fails(self) -> None:
-        (self.showrunner_dir / "runtime-compatibility.md").unlink()
-        completed = self.run_validator()
-        self.assertEqual(1, completed.returncode)
-        self.assertIn(
-            "skills/showrunner missing required file: runtime-compatibility.md",
-            completed.stderr,
-        )
+        for rel in ("runtime-compatibility.md", "phases/init.md", "phases/open-milestone.md"):
+            with self.subTest(relative=rel):
+                target = self.showrunner_dir / rel
+                saved = target.read_bytes()
+                target.unlink()
+                try:
+                    completed = self.run_validator()
+                    self.assertEqual(1, completed.returncode)
+                    self.assertIn(f"skills/showrunner missing required file: {rel}", completed.stderr)
+                finally:
+                    target.write_bytes(saved)
 
     def test_stray_unlisted_skill_directory_fails(self) -> None:
         extra = self.root / "skills" / "extra"

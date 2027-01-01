@@ -2,7 +2,7 @@
 
 Runs at the start of every foreman session, after every compaction, and after every seat swap. Any FAIL stops the session with the reason; a WARN is reported to the owner once and does not.
 
-Order: `traycer_get_self` first (check 6), because its harness goes into the script. Then `FOREMAN_HARNESS=<harness> bash ${CLAUDE_SKILL_DIR}/scripts/preflight.sh` from `$FOREMAN_HOME`; it prints one PASS / WARN / INFO / FAIL line per check and exits non-zero on any FAIL. Then check 7, then check 10 (session title; skipped if anything failed).
+Order: `traycer_get_self` first (check 6), because its harness goes into the script. Then `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh"` from `$FOREMAN_HOME`; it prints one PASS / WARN / INFO / FAIL line per check and exits non-zero on any FAIL. Then check 7, then check 10 (session title; skipped if anything failed).
 
 | # | Check | How | Pass condition | Blocks |
 |---|---|---|---|---|

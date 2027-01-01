@@ -8,9 +8,9 @@
 #   .foreman/project.json   skeleton: name, schema and memory filled, every other required field "TODO"
 # The foreman runs without claude-mem (owner, 2026-10-09): keep ~/foreman/** in CLAUDE_MEM_EXCLUDED_PROJECTS of the
 # main claude-mem settings (once per machine; preflight check 3 warns if it is missing). No routing file is written.
-# 0.3.10: --memory hindsight fills memory.url/bank/lessons_bank; the bank itself is created by `/foreman init`
+# 0.3.10: --memory hindsight fills memory.url/bank/lessons_bank; the bank itself is created by `/dev:showrunner init`
 # (scripts/memory-hindsight.sh import-bank), never here, because the credential lives in the session, not this script.
-# Refuses if the folder exists. Never touches any other folder. The ledger is seeded later by `/foreman init`.
+# Refuses if the folder exists. Never touches any other folder. The ledger is seeded later by `/dev:showrunner init`.
 set -eu
 
 NAME="${1:?usage: init-project.sh <name> [--memory none|hindsight|other] [--memory-url <url>] [--root <dir>]}"
@@ -66,6 +66,6 @@ cat <<TXT
 created $DIR
 next:
   1. Start a new agent session in $DIR (Traycer: a new chat with that folder as its only workspace).
-  2. Run /foreman init there. It asks for the TODO fields, validates them, seeds the ledger and checks the tracker.
+  2. Run /dev:showrunner init there (or via manual dev-showrunner skill). It asks for the TODO fields, validates them, seeds the ledger and checks the tracker.
 ${MEMLINE}
 TXT
