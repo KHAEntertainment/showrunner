@@ -80,36 +80,47 @@ else
     # Compared lowercased, without a trailing slash or .git (GitHub slugs are case-insensitive).
     # Known gap: an app checkout whose origin remote was removed passes here; path patterns do not see it either.
     origin="$(git -C "$FOREMAN_HOME" remote get-url origin 2>/dev/null || true)"
-    safe_origin="$(python3 -I - "$origin" <<'PY'
+    slug="$(field repo.github)"
+    if [ -z "$origin" ]; then
+      if [ -z "$slug" ]; then
+        warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: none)"
+      else
+        pass 1 "git common dir is $abs (own repo, no origin remote)"
+      fi
+    elif ! safe_origin="$(printf '%s' "$origin" | python3 -I -c '
 import sys
 from urllib.parse import urlsplit
-raw = sys.argv[1].strip()
-if not raw:
-    print("")
-elif "://" in raw:
-    p = urlsplit(raw)
-    host = p.hostname or ""
-    if p.port:
-        host = f"{host}:{p.port}"
-    print(f"{host}{p.path}" if host else p.path)
-elif "@" in raw and ":" in raw.split("@", 1)[1]:
-    _, rest = raw.split("@", 1)
-    print(rest.replace(":", "/", 1))
-else:
-    print(raw)
-PY
-)"
-    slug="$(field repo.github)"
-    lo_origin="$(printf '%s' "$safe_origin" | tr '[:upper:]' '[:lower:]' | sed -e 's:/*$::' -e 's:\.git$::')"
-    lo_slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
-    if [ -z "$slug" ]; then
-      warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: ${safe_origin:-none})"
-    elif [ -n "$safe_origin" ] && case "$lo_origin" in *"$lo_slug") true ;; *) false ;; esac; then
-      failc 1 "the foreman folder is the app checkout (origin $safe_origin is $slug)"
-    elif [ -z "$safe_origin" ]; then
-      pass 1 "git common dir is $abs (own repo, no origin remote)"
+try:
+    raw = sys.stdin.read().strip()
+    if not raw:
+        sys.exit(1)
+    if "://" in raw:
+        p = urlsplit(raw)
+        host = p.hostname
+        port = p.port
+        if not host:
+            sys.exit(1)
+        netloc = f"{host}:{port}" if port is not None else host
+        print(f"{netloc}{p.path}")
+    elif "@" in raw and ":" in raw.split("@", 1)[1]:
+        _, rest = raw.split("@", 1)
+        print(rest.replace(":", "/", 1))
+    else:
+        print(raw)
+except Exception:
+    sys.exit(1)
+')" || [ -z "$safe_origin" ]; then
+      failc 1 "could not safely parse non-empty origin remote URL (redacted)"
     else
-      pass 1 "git common dir is $abs (own repo)"
+      lo_origin="$(printf '%s' "$safe_origin" | tr '[:upper:]' '[:lower:]' | sed -e 's:/*$::' -e 's:\.git$::')"
+      lo_slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
+      if [ -z "$slug" ]; then
+        warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: $safe_origin)"
+      elif case "$lo_origin" in *"$lo_slug") true ;; *) false ;; esac; then
+        failc 1 "the foreman folder is the app checkout (origin $safe_origin is $slug)"
+      else
+        pass 1 "git common dir is $abs (own repo)"
+      fi
     fi
     abs=""
   fi

@@ -42,6 +42,7 @@ def _check_and_project_merge_grant(
     grant: dict,
     *,
     expected_holder: str,
+    expected_issue: str,
     expected_repo: str,
     expected_epoch: int,
     expected_pr: int,
@@ -49,15 +50,20 @@ def _check_and_project_merge_grant(
     now: str,
     paused: bool = False,
 ) -> tuple[bool, str, dict | None]:
-    """Apply Showrunner phases/grants.md Begin/Start checks before projecting to Dev."""
+    """Apply Showrunner phases/grants.md Begin checks before projecting to Dev."""
     if paused:
         return False, "paused", None
     if grant.get("kind") != "merge":
         return False, "wrong_kind", None
     if grant.get("state") != "in_progress":
         return False, "wrong_state", None
+    started_at = grant.get("started_at")
+    if not isinstance(started_at, str) or not started_at.strip():
+        return False, "missing_started_at", None
     if grant.get("holder") != expected_holder:
         return False, "wrong_holder", None
+    if grant.get("issue") != expected_issue:
+        return False, "wrong_issue", None
     if grant.get("repo") != expected_repo:
         return False, "wrong_repo", None
     if grant.get("epoch") != expected_epoch:
@@ -68,11 +74,8 @@ def _check_and_project_merge_grant(
         return False, "wrong_head_sha", None
     now_dt = _parse_utc(now)
     expires = grant.get("expires")
-    finish_by = grant.get("finish_by")
-    if not expires or now_dt > _parse_utc(expires):
+    if not expires or now_dt >= _parse_utc(expires):
         return False, "expired", None
-    if finish_by and now_dt > _parse_utc(finish_by):
-        return False, "past_finish_by", None
     return True, "ok", {"pr": grant["pr"], "head": grant["head_sha"]}
 
 
@@ -254,6 +257,45 @@ class ShowrunnerProjectScriptTests(unittest.TestCase):
             self.assertNotIn("test-user", combined)
             self.assertNotIn("super-secret-token", combined)
 
+    def test_preflight_fails_closed_on_malformed_origin_port(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "example-app"
+            (folder / ".foreman").mkdir(parents=True)
+            (folder / ".foreman" / "project.json").write_text(
+                EXAMPLE_PROJECT.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (folder / ".foreman" / "state.md").write_text("# ledger\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(folder),
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://test-user:super-secret-token@github.com:notaport/example-org/example-app.git",
+                ],
+                check=True,
+            )
+            env = dict(os.environ, FOREMAN_HOME=str(folder), FOREMAN_HARNESS="claude")
+            res = subprocess.run(
+                ["bash", str(SHOWRUNNER / "scripts" / "preflight.sh")],
+                cwd=folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            combined = res.stdout + res.stderr
+            self.assertNotEqual(res.returncode, 0, combined)
+            self.assertIn("FAIL 1:", combined)
+            self.assertNotIn("PASS 1:", combined)
+            self.assertNotIn("no origin remote", combined)
+            for forbidden in ("test-user", "super-secret-token", "notaport", "ValueError"):
+                self.assertNotIn(forbidden, combined)
+
 
 class ProducerToConsumerContractTests(unittest.TestCase):
     def _managed_entry(self, **overrides):
@@ -330,26 +372,30 @@ class ProducerToConsumerContractTests(unittest.TestCase):
         )
         self.assertTrue(gates.may_proceed, gates.detail)
 
+        # Independently supplied Showrunner kind: merge producer grant fixture
+        # (literal bindings — not derived from consumer request/conformance objects).
         showrunner_grant = {
             "id": "e1-mg-11",
             "kind": "merge",
             "holder": "bot-orch-1",
-            "repo": request_base["repository"],
+            "issue": "OWNER/synthetic-repo#1",
+            "repo": "OWNER/synthetic-repo",
+            "pr": 11,
+            "head_sha": "sha256:00000000000000000000000000000000000000000000000000000000000000a1",
             "epoch": 1,
-            "pr": request_base["pr"],
-            "head_sha": head,
             "state": "in_progress",
-            "granted_at": "2099-01-01T00:00:00Z",
+            "issued_at": "2099-01-01T00:00:00Z",
+            "started_at": "2099-01-01T00:05:00Z",
             "expires": "2099-01-02T00:00:00Z",
-            "finish_by": "",
         }
         check_kwargs = dict(
             expected_holder="bot-orch-1",
-            expected_repo=request_base["repository"],
+            expected_issue="OWNER/synthetic-repo#1",
+            expected_repo="OWNER/synthetic-repo",
             expected_epoch=1,
-            expected_pr=request_base["pr"],
-            expected_head_sha=head,
-            now=now,
+            expected_pr=11,
+            expected_head_sha="sha256:00000000000000000000000000000000000000000000000000000000000000a1",
+            now="2099-01-01T12:00:00Z",
         )
 
         # (a) Raw unprojected Showrunner grant (head_sha instead of head) fails decide_merge.
@@ -368,6 +414,9 @@ class ProducerToConsumerContractTests(unittest.TestCase):
 
         # (c) Every Begin-check failure is rejected before projection.
         bad_cases = [
+            ("missing_started_at", {**showrunner_grant, "started_at": ""}, {}),
+            ("exact_expiry", {**showrunner_grant, "expires": "2099-01-01T12:00:00Z"}, {}),
+            ("wrong_issue", {**showrunner_grant, "issue": "OWNER/synthetic-repo#999"}, {}),
             ("wrong_head_sha", {**showrunner_grant, "head_sha": "sha256:" + "e" * 64}, {}),
             ("wrong_holder", {**showrunner_grant, "holder": "other-bot"}, {}),
             ("wrong_repo", {**showrunner_grant, "repo": "other-org/other-repo"}, {}),
@@ -382,7 +431,8 @@ class ProducerToConsumerContractTests(unittest.TestCase):
                     candidate, **{**check_kwargs, **extra}
                 )
                 self.assertFalse(ok_bad)
-                self.assertEqual(bad_reason, expected_reason)
+                expected = "expired" if expected_reason == "exact_expiry" else expected_reason
+                self.assertEqual(bad_reason, expected)
                 self.assertIsNone(proj_bad)
 
     def test_status_marks_cover_all_six_foreman_marks(self) -> None:
@@ -490,6 +540,8 @@ class ProducerToConsumerContractTests(unittest.TestCase):
         self.assertIn("Showrunner's audit phase", goal_md)
         self.assertIn("foreman_grant", phase4_md)
         self.assertIn("phases/grants.md", phase4_md)
+        self.assertIn("started_at", phase4_md)
+        self.assertIn("now < expires", phase4_md)
         self.assertIn("head_sha", phase4_md)
         self.assertIn("foreman_mark", phase4_md)
 
