@@ -1,41 +1,121 @@
 #!/usr/bin/env bash
-# Create a new foreman folder for a project (0.3.8). Run once, from any terminal or agent, before the first foreman
-# session in that folder.
+# Create a new Showrunner coordinator folder (0.3.8+). Run automatically by /dev:showrunner first-run bootstrap
+# or once from a terminal as a manual fallback before opening a coordinator session in that folder.
 #
-#   bash scripts/init-project.sh <name> [--memory none|hindsight|other] [--memory-url <https://host>] [--root <dir>]
+#   bash scripts/init-project.sh <name> [--memory none|hindsight|other] [--memory-url-stdin] [--root <dir>]
+#        [--orchestrator-harness <id>] [--orchestrator-model <model>] [--orchestrator-workflow <wf>]
 #
-# Creates <root>/<name>/ (default root ~/foreman) as a local git repo with:
-#   .foreman/project.json   skeleton: name, schema and memory filled, every other required field "TODO"
-# The foreman runs without claude-mem (owner, 2026-10-09): keep ~/foreman/** in CLAUDE_MEM_EXCLUDED_PROJECTS of the
-# main claude-mem settings (once per machine; preflight check 3 warns if it is missing). No routing file is written.
-# 0.3.10: --memory hindsight fills memory.url/bank/lessons_bank; the bank itself is created by `/dev:showrunner init`
-# (scripts/memory-hindsight.sh import-bank), never here, because the credential lives in the session, not this script.
-# Refuses if the folder exists. Never touches any other folder. The ledger is seeded later by `/dev:showrunner init`.
+# Creates <root>/<name>/ (default root ${SHOWRUNNER_ROOT:-$HOME/showrunner}) as a local git repo with:
+#   .foreman/project.json   skeleton: name, schema, memory and workflow filled; unspecified fields are "TODO"
+#                           (orchestrator harness/model default to neutral TODO until confirmed by guide or owner)
+# The coordinator runs without claude-mem (owner, 2026-10-09): keep coordinator roots in CLAUDE_MEM_EXCLUDED_PROJECTS
+# of the main claude-mem settings (once per machine; preflight check 3 warns if missing). No routing file is written.
+# 0.3.10: --memory hindsight fills memory.url/bank/lessons_bank; pass the URL via --memory-url-stdin or
+# FOREMAN_MEMORY_URL (legacy --memory-url is deprecated and warns without echoing the URL). The bank itself is
+# created by `/dev:showrunner init` (scripts/memory-hindsight.sh import-bank), never here.
+# Refuses if the folder exists. Removes any partially created folder if initialization fails.
 set -eu
 
-NAME="${1:?usage: init-project.sh <name> [--memory none|hindsight|other] [--memory-url <url>] [--root <dir>]}"
+USAGE='usage: init-project.sh <name> [--memory none|hindsight|other] [--memory-url-stdin] [--root <dir>] [--orchestrator-harness <id>] [--orchestrator-model <model>] [--orchestrator-workflow <wf>]'
+NAME="${1:?$USAGE}"
 shift
 MEMORY="none"
 MEMORY_URL="${FOREMAN_MEMORY_URL:-}"
-ROOT="$HOME/foreman"
+MEMORY_URL_STDIN=0
+ROOT="${SHOWRUNNER_ROOT:-$HOME/showrunner}"
+ORCH_HARNESS="TODO (select from active guide or owner choice)"
+ORCH_MODEL="TODO (select from active guide or owner choice)"
+ORCH_WORKFLOW="/dev"
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    --memory) MEMORY="${2:?}"; shift 2 ;;
-    --memory-url) MEMORY_URL="${2:?}"; shift 2 ;;
-    --root) ROOT="${2:?}"; shift 2 ;;
-    *) echo "unknown argument: $1"; exit 1 ;;
+    --memory) MEMORY="${2:?missing value for --memory}"; shift 2 ;;
+    --memory-url-stdin) MEMORY_URL_STDIN=1; shift ;;
+    --memory-url)
+      MEMORY_URL="${2:?missing value for --memory-url}"
+      printf 'WARN: --memory-url is deprecated; pass the URL via --memory-url-stdin or FOREMAN_MEMORY_URL\n' >&2
+      shift 2
+      ;;
+    --root) ROOT="${2:?missing value for --root}"; shift 2 ;;
+    --orchestrator-harness) ORCH_HARNESS="${2:?missing value for --orchestrator-harness}"; shift 2 ;;
+    --orchestrator-model) ORCH_MODEL="${2:?missing value for --orchestrator-model}"; shift 2 ;;
+    --orchestrator-workflow) ORCH_WORKFLOW="${2:?missing value for --orchestrator-workflow}"; shift 2 ;;
+    *) printf 'unknown argument: %s\n' "$1" >&2; exit 1 ;;
   esac
 done
-case "$NAME" in *[!a-z0-9-]*|"") echo "name must be lowercase letters, digits and dashes (it is the folder and ledger label)"; exit 1 ;; esac
-case "$MEMORY" in none|other) ;; hindsight) [ -n "$MEMORY_URL" ] || { echo "--memory hindsight needs --memory-url <https://host> (or FOREMAN_MEMORY_URL)"; exit 1; } ;; claude-mem) echo "--memory claude-mem was retired in 0.3.8: the foreman runs without claude-mem (use none)"; exit 1 ;; *) echo "--memory must be none, hindsight or other"; exit 1 ;; esac
+
+case "$NAME" in
+  -*|*[!a-z0-9-]*|"")
+    printf 'name must be lowercase letters, digits and dashes, and must not start with a dash\n' >&2
+    exit 1
+    ;;
+esac
+[ -n "$ROOT" ] || { printf '--root must not be empty\n' >&2; exit 1; }
+[ -n "$ORCH_HARNESS" ] || { printf '--orchestrator-harness must not be empty\n' >&2; exit 1; }
+[ -n "$ORCH_MODEL" ] || { printf '--orchestrator-model must not be empty\n' >&2; exit 1; }
+[ -n "$ORCH_WORKFLOW" ] || { printf '--orchestrator-workflow must not be empty\n' >&2; exit 1; }
+
+if [ "$MEMORY_URL_STDIN" -eq 1 ]; then
+  IFS= read -r MEMORY_URL || true
+  MEMORY_URL="${MEMORY_URL%$'\r'}"
+fi
+
+case "$MEMORY" in
+  none|other) ;;
+  hindsight)
+    [ -n "$MEMORY_URL" ] || {
+      printf '%s\n' '--memory hindsight needs --memory-url-stdin (or FOREMAN_MEMORY_URL)' >&2
+      exit 1
+    }
+    ;;
+  claude-mem)
+    printf '%s\n' '--memory claude-mem was retired in 0.3.8: the coordinator runs without claude-mem (use none)' >&2
+    exit 1
+    ;;
+  *)
+    printf '%s\n' '--memory must be none, hindsight or other' >&2
+    exit 1
+    ;;
+esac
 
 DIR="$ROOT/$NAME"
-[ -e "$DIR" ] && { echo "refusing: $DIR already exists"; exit 1; }
+[ -e "$DIR" ] && { printf 'refusing: %s already exists\n' "$DIR" >&2; exit 1; }
 
-mkdir -p "$DIR/.foreman"
-python3 -I - "$DIR/.foreman/project.json" "$NAME" "$MEMORY" "$MEMORY_URL" <<'PY'
+CREATED_DIR=0
+cleanup() {
+  rc=$?
+  if [ "$rc" -ne 0 ] && [ "$CREATED_DIR" -eq 1 ]; then
+    rm -rf -- "$DIR"
+  fi
+}
+trap cleanup EXIT
+
+mkdir -p -- "$ROOT"
+mkdir -- "$DIR"
+CREATED_DIR=1
+mkdir -- "$DIR/.foreman"
+
+printf '%s' "$MEMORY_URL" | python3 -I -c '
 import json, sys
-path, name, memory, memory_url = sys.argv[1:5]
+from urllib.parse import urlsplit
+
+path, name, memory, orch_harness, orch_model, orch_workflow = sys.argv[1:7]
+memory_url = sys.stdin.read().strip()
+
+if memory == "hindsight":
+    try:
+        p = urlsplit(memory_url)
+        _ = p.port
+    except Exception:
+        print("invalid memory URL (redacted)", file=sys.stderr)
+        sys.exit(1)
+    if p.scheme not in ("http", "https") or not p.hostname or any(c.isspace() for c in memory_url):
+        print("invalid memory URL (redacted)", file=sys.stderr)
+        sys.exit(1)
+    if p.username is not None or p.password is not None or "@" in p.netloc:
+        print("memory URL must not embed credentials (redacted)", file=sys.stderr)
+        sys.exit(1)
+
 d = {
   "schema": 1,
   "name": name,
@@ -44,8 +124,8 @@ d = {
               "milestones": ["TODO"], "launch_label": "", "status_label": "foreman-status"},
   "traycer": {"epic_id": "TODO", "artifacts_root": "orchestration-workflow-foreman"},
   "memory": ({"system": "hindsight", "url": memory_url, "bank": "foreman-" + name, "lessons_bank": "foreman-lessons", "note": ""} if memory == "hindsight"
-             else {"system": memory, "note": "TODO name the system and how foreman notes stay apart" if memory == "other" else ""}),
-  "orchestrator": {"harnessId": "claude", "model": "opus", "workflow": "/dev"},
+             else {"system": memory, "note": "TODO name the system and how coordinator notes stay apart" if memory == "other" else ""}),
+  "orchestrator": {"harnessId": orch_harness, "model": orch_model, "workflow": orch_workflow},
   "owner_voice": "owner-voice.md",
   "shared_surfaces": [{"name": "CLAUDE.md / AGENTS.md", "rules": ""}],
   "evidence_rules": [],
@@ -53,19 +133,22 @@ d = {
   "brief_rules": [],
   "owner_only": []
 }
-json.dump(d, open(path, "w"), indent=2)
+with open(path, "w", encoding="utf-8") as f:
+  json.dump(d, f, indent=2)
 print("wrote", path)
-PY
+' "$DIR/.foreman/project.json" "$NAME" "$MEMORY" "$ORCH_HARNESS" "$ORCH_MODEL" "$ORCH_WORKFLOW"
 
 git -C "$DIR" init -q
 git -C "$DIR" add -A
-git -C "$DIR" -c user.name="foreman" -c user.email="foreman@localhost" commit -qm "init: foreman folder for $NAME"
+git -C "$DIR" -c commit.gpgsign=false -c user.name="showrunner" -c user.email="showrunner@localhost" commit -qm "init: coordinator folder for $NAME"
+CREATED_DIR=0
+
 MEMLINE=""
 [ "$MEMORY" = "hindsight" ] && MEMLINE="  3. init also creates the memory bank foreman-$NAME by importing memory/hindsight-project-bank.json (dry run first); HINDSIGHT_API_KEY must be in the session environment."
 cat <<TXT
 created $DIR
 next:
-  1. Start a new agent session in $DIR (Traycer: a new chat with that folder as its only workspace).
-  2. Run /dev:showrunner init there (or via manual dev-showrunner skill). It asks for the TODO fields, validates them, seeds the ledger and checks the tracker.
+  1. When bootstrapped automatically by /dev:showrunner, Traycer opens and rebinds the Showrunner: $NAME bot here.
+  2. Manual fallback (only if pre-turn isolation cannot be verified): open a new Traycer chat with $DIR as its only workspace, then run /dev:showrunner init (or manual dev-showrunner skill).
 ${MEMLINE}
 TXT
