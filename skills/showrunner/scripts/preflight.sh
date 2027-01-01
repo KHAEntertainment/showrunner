@@ -116,7 +116,7 @@ except Exception:
       lo_slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
       if [ -z "$slug" ]; then
         warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: $safe_origin)"
-      elif case "$lo_origin" in *"$lo_slug") true ;; *) false ;; esac; then
+      elif case "$lo_origin" in "$lo_slug"|*"/$lo_slug") true ;; *) false ;; esac; then
         failc 1 "the foreman folder is the app checkout (origin $safe_origin is $slug)"
       else
         pass 1 "git common dir is $abs (own repo)"

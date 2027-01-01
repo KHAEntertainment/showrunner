@@ -296,6 +296,42 @@ class ShowrunnerProjectScriptTests(unittest.TestCase):
             for forbidden in ("test-user", "super-secret-token", "notaport", "ValueError"):
                 self.assertNotIn(forbidden, combined)
 
+    def test_preflight_origin_slug_requires_owner_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "example-app"
+            (folder / ".foreman").mkdir(parents=True)
+            (folder / ".foreman" / "project.json").write_text(
+                EXAMPLE_PROJECT.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (folder / ".foreman" / "state.md").write_text("# ledger\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(folder),
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/not-example-org/example-app.git",
+                ],
+                check=True,
+            )
+            env = dict(os.environ, FOREMAN_HOME=str(folder), FOREMAN_HARNESS="claude")
+            res = subprocess.run(
+                ["bash", str(SHOWRUNNER / "scripts" / "preflight.sh")],
+                cwd=folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            combined = res.stdout + res.stderr
+            self.assertEqual(res.returncode, 0, combined)
+            self.assertIn("PASS 1:", combined)
+            self.assertNotIn("is the app checkout", combined)
+
 
 class ProducerToConsumerContractTests(unittest.TestCase):
     def _managed_entry(self, **overrides):
@@ -517,7 +553,7 @@ class ProducerToConsumerContractTests(unittest.TestCase):
         retire_md = (SHOWRUNNER / "phases" / "retire.md").read_text(encoding="utf-8")
         brief_md = (SHOWRUNNER / "templates" / "ORCHESTRATOR_BRIEF.md").read_text(encoding="utf-8")
         for doc in (retire_md, brief_md):
-            self.assertIn("context_resets", doc)
+            self.assertIn("goal_run.context_resets", doc)
             self.assertIn("context-resetting seat swap", doc)
             self.assertIn("preserves context", doc) if doc is brief_md else self.assertIn("context-preserving", doc)
 
@@ -536,14 +572,17 @@ class ProducerToConsumerContractTests(unittest.TestCase):
         goal_md = (DEV_DIR / "phases" / "goal.md").read_text(encoding="utf-8")
         phase4_md = (DEV_DIR / "phases" / "phase4.md").read_text(encoding="utf-8")
         self.assertIn("/dev:showrunner", goal_md)
-        self.assertIn("context_resets", goal_md)
+        self.assertIn("goal_run.context_resets", goal_md)
         self.assertIn("Showrunner's audit phase", goal_md)
         self.assertIn("foreman_grant", phase4_md)
-        self.assertIn("phases/grants.md", phase4_md)
+        self.assertIn("FOREMAN_HOME/.foreman/state.md", phase4_md)
+        self.assertIn("../showrunner/phases/grants.md", phase4_md)
+        self.assertIn("../dev-showrunner/phases/grants.md", phase4_md)
         self.assertIn("started_at", phase4_md)
         self.assertIn("now < expires", phase4_md)
         self.assertIn("head_sha", phase4_md)
         self.assertIn("foreman_mark", phase4_md)
+        self.assertIn("never close or reopen\n   managed Issues directly", phase4_md)
 
 
 if __name__ == "__main__":
