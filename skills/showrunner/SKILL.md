@@ -36,7 +36,7 @@ The foreman is the tracking and quality-control session for one project. It owns
 
 | Thing | Value |
 |---|---|
-| `FOREMAN_HOME` | The folder this session runs in, e.g. `~/foreman/<name>`: a local git repo, no remote, never a worktree of the app repo. Created by `scripts/init-project.sh` |
+| `FOREMAN_HOME` | The folder this session runs in, e.g. `~/showrunner/<name>` (legacy `~/foreman/<name>` homes are reused during `#243`'s alias window): a local git repo, no remote, never a worktree of the app repo. Created by `scripts/init-project.sh` |
 | `SKILL_DIR` | The folder holding this file |
 | Project config | `$FOREMAN_HOME/.foreman/project.json`; read it at preflight and whenever a phase names a field (`repo.github`, `tracker.*`, `traycer.*`, `shared_surfaces`, `owner_only`, ...). Scripts read fields with `scripts/project.sh` |
 | Ledger | `$FOREMAN_HOME/.foreman/state.md` (sole writer: the foreman; commit after every change) |
@@ -47,16 +47,25 @@ The foreman is the tracking and quality-control session for one project. It owns
 | Orchestrator seat | `orchestrator.harnessId` · `orchestrator.model`, surface `gui`, `full_access`, created as a directly addressable bot under `runtime-compatibility.md` (never a native sub-agent tool); the agent selection guide may override per dispatch. Orchestrators run `orchestrator.workflow` |
 | Owner voice | `owner_voice` (default `owner-voice.md`): everything the owner reads |
 | Agent contract | `agent-contract.md`: everything an agent reads |
-| Session titles | Milestone first: `M<N> orchestrator: <short name>`; sub-agents `M<N> <key> implementer`, `M<N> QA: <key>`, `M<N> Review: PR #n`; the charter responsibility uses the same string as the title. The foreman is `Foreman: <name>`; it sets this on itself at preflight unless the title already starts with `Foreman:` (check 10; 0.3.14) |
+| Session titles | Milestone first: `M<N> orchestrator: <short name>`; sub-agents `M<N> <key> implementer`, `M<N> QA: <key>`, `M<N> Review: PR #n`; the charter responsibility uses the same string as the title. The coordinator is `Showrunner: <name>`; it sets this on itself at preflight unless the title already starts with `Showrunner:` or legacy `Foreman:` (check 10; `#243` alias window) |
 
 ## 0. Preflight — every session start, after every compaction, and after every seat swap
 
-**Pause first (0.3.7).** Before step 1, read `paused` in the ledger. For a pending successor or a read-only request, defer all writes including warnings, counts and trimming until authorized. Only the confirmed incumbent may update the ledger. If it is set, `phases/pause.md` governs this turn: preflight still runs, a FAIL is told once (the owner must know), and WARNs are logged in the ledger and told at resume.
+**Entry-context detection (first-run & non-Traycer routing).** Before running the established-coordinator checks below:
+
+1. **Non-Traycer / standalone session:** if `traycer_get_self` or Traycer bot/agent tools are absent, decline cleanly in owner voice: state that the multi-orchestrator Showrunner coordinator currently requires Traycer, point to standalone `/dev` as the working path, **write nothing to `.dev.json`**, leave standalone `/dev` operational, and stop. (Stateless in `#275`; persistence deferred to `#244`.)
+2. **Read-only directory probe:** run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --probe` (using `harness` from `traycer_get_self`).
+   - `configured` → continue with the Pause-first check and steps 1–4 below, then the requested phase (`status` by default).
+   - `init_pending` → run steps 1–4 below (allowing Check 0 `TODO` fields and Check 8 missing ledger only), then resume `phases/init.md` § Existing coordinator home.
+   - `app_checkout` or `uninitialized` → **do not stop at Check 0 or Check 1**; enter automatic first-run bootstrap in `phases/init.md` § First-run bootstrap.
+   - `invalid_config` → stop closed, report the redacted reason in owner voice, and do not auto-bootstrap over a broken config.
+
+**Pause first (0.3.7).** Before step 1 in an established coordinator home, read `paused` in the ledger. For a pending successor or a read-only request, defer all writes including warnings, counts and trimming until authorized. Only the confirmed incumbent may update the ledger. If it is set, `phases/pause.md` governs this turn: preflight still runs, a FAIL is told once (the owner must know), and WARNs are logged in the ledger and told at resume.
 
 1. `traycer_get_self`: note the agent id and the **harness** (claude, codex, opencode, ...).
 2. Run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh"` from `$FOREMAN_HOME`.
 3. Complete the session checks and runtime capability check in `phases/preflight.md`. A new coordinator id follows `phases/self-rotation.md` before any ledger write. Apply the same-chat seat swap rule only for the current confirmed owner.
-4. Any FAIL: stop, tell the owner in owner voice what failed and what fixes it, do nothing else. The foreman never proceeds "carefully" on a failed preflight. A WARN is told to the owner once and does not stop the foreman. Exception: `init` proceeds past check 0 (TODO fields) and check 8 (no ledger), which it exists to fix.
+4. Any FAIL: stop, tell the owner in owner voice what failed and what fixes it, do nothing else. The coordinator never proceeds "carefully" on a failed preflight. A WARN is told to the owner once and does not stop it. Exception: `init` proceeds past check 0 (TODO fields) and check 8 (no ledger), which it exists to fix.
 
 ## ⚓ Session State Anchor (execute on every turn)
 
@@ -92,7 +101,7 @@ Resolve `$ARGUMENTS` to one row. No argument means `status`.
 | Argument | Phase file | What happens |
 |---|---|---|
 | `status` | `phases/status.md` | Read the tracker per milestone, read each orchestrator's last report, post the status update, reply to the owner |
-| `init` | `phases/init.md` | First run in a new foreman folder: fill `project.json` with the owner, validate, seed the ledger |
+| `init` | `phases/init.md` | First-run bootstrap from a project checkout or uninitialized folder (confirm, create home, launch & rebind `Showrunner: <name>` bot, Turn-1 readiness check), or resume init in an existing coordinator home |
 | `open <milestone>` | `phases/open-milestone.md` | Charter exists and is filled? Then spawn the orchestrator |
 | `retire <agent>` | `phases/retire.md` | Run the handoff protocol |
 | `request` | `phases/request.md` | Broker a cross-milestone contract |
