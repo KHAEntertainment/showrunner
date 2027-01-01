@@ -945,6 +945,136 @@ class PreflightProbeTests(unittest.TestCase):
             self.assertNotEqual(res_pwd.returncode, 0)
             self.assertIn("FAIL 1:", res_pwd.stdout)
 
+    def test_batch7_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. url.<app>.insteadOf rewrite targeting example-org/example-app -> app_checkout / FAIL 1.
+            io_dir = Path(tmp) / "instead-of"
+            _write_project_json(io_dir)
+            (io_dir / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+            _git("-C", str(io_dir), "init", "-q")
+            _git("-C", str(io_dir), "config", "url.https://host.invalid/example-org/.insteadOf", "work:")
+            _git("-C", str(io_dir), "remote", "add", "origin", "work:example-app.git")
+            res_iop, data_iop = _run_probe(io_dir)
+            self.assertEqual(res_iop.returncode, 0, res_iop.stderr)
+            self.assertEqual(data_iop["mode"], "app_checkout")
+            res_iod = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=io_dir, env=_clean_env({"FOREMAN_HOME": str(io_dir)}),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_iod.returncode, 0)
+            self.assertIn("FAIL 1:", res_iod.stdout)
+
+            # 2. Fork fetch URL + url.<app>.pushInsteadOf targeting example-org/example-app -> app_checkout / FAIL 1.
+            pio_dir = Path(tmp) / "push-instead-of"
+            _write_project_json(pio_dir)
+            (pio_dir / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+            _git("-C", str(pio_dir), "init", "-q")
+            _git("-C", str(pio_dir), "remote", "add", "origin", "https://host.invalid/fork-org/example-app.git")
+            _git(
+                "-C", str(pio_dir), "config",
+                "url.https://host.invalid/example-org/.pushInsteadOf",
+                "https://host.invalid/fork-org/",
+            )
+            res_piop, data_piop = _run_probe(pio_dir)
+            self.assertEqual(res_piop.returncode, 0, res_piop.stderr)
+            self.assertEqual(data_piop["mode"], "app_checkout")
+            res_piod = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=pio_dir, env=_clean_env({"FOREMAN_HOME": str(pio_dir)}),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_piod.returncode, 0)
+            self.assertIn("FAIL 1:", res_piod.stdout)
+
+            # 3. Malformed file://[bad/o/r.git alongside matching app origin -> invalid_config (no traceback) / FAIL 1.
+            bad_file = Path(tmp) / "bad-file-url"
+            _write_project_json(bad_file)
+            (bad_file / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+            _git("-C", str(bad_file), "init", "-q")
+            _git("-C", str(bad_file), "remote", "add", "origin", "https://github.com/example-org/example-app.git")
+            _git("-C", str(bad_file), "remote", "add", "bad", "file://[bad/o/r.git")
+            res_bfp, data_bfp = _run_probe(bad_file)
+            self.assertEqual(res_bfp.returncode, 0, res_bfp.stderr)
+            self.assertEqual(data_bfp["mode"], "invalid_config")
+            self.assertNotIn("Traceback", res_bfp.stdout + res_bfp.stderr)
+            res_bfd = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=bad_file, env=_clean_env({"FOREMAN_HOME": str(bad_file)}),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_bfd.returncode, 1)
+            self.assertIn("FAIL 1:", res_bfd.stdout)
+            self.assertNotIn("Traceback", res_bfd.stdout + res_bfd.stderr)
+
+            # 4. Live AND dangling symlinks at .foreman/bootstrap.json WITH complete regular .foreman/state.md.
+            ext_bs = Path(tmp) / "ext-bs-b7.json"
+            for skind in ("live", "dangling"):
+                with self.subTest(bootstrap_symlink=skind):
+                    sdir = Path(tmp) / f"bs-sym-{skind}"
+                    _write_project_json(sdir)
+                    (sdir / ".foreman" / "state.md").write_text("# complete ledger\n", encoding="utf-8")
+                    if skind == "live":
+                        ext_bs.write_text(json.dumps({
+                            "repo": "example-org/example-app",
+                            "coordinator_home": str(sdir),
+                            "foreman_agent_id": "bot-sym",
+                        }), encoding="utf-8")
+                        target = ext_bs
+                    else:
+                        target = sdir / "missing-bootstrap.json"
+                    (sdir / ".foreman" / "bootstrap.json").symlink_to(target)
+                    res_bsp, data_bsp = _run_probe(sdir)
+                    self.assertEqual(res_bsp.returncode, 0, res_bsp.stderr)
+                    self.assertEqual(data_bsp["mode"], "invalid_config")
+                    res_bsd = subprocess.run(
+                        ["bash", str(PREFLIGHT)], cwd=sdir, env=_clean_env({"FOREMAN_HOME": str(sdir)}),
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(res_bsd.returncode, 0)
+                    self.assertIn("FAIL 1:", res_bsd.stdout)
+
+            # 5. Round-trip Check 3 custom-root hint via CLAUDE_MEM_EXCLUDED_PROJECTS -> PASS 3 and empty stderr.
+            fake_home = (Path(tmp) / "fake-home-b7").resolve()
+            home_app = fake_home / "my-app"
+            _write_project_json(home_app)
+            (home_app / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+            env_miss = _clean_env({
+                "HOME": str(fake_home),
+                "FOREMAN_HOME": str(home_app),
+                "CLAUDE_MEM_EXCLUDED_PROJECTS": "",
+            })
+            res_miss = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=home_app, env=env_miss, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_miss.returncode, 0, res_miss.stdout + res_miss.stderr)
+            m_hint = re.search(r"add (\S+) to CLAUDE_MEM_EXCLUDED_PROJECTS", res_miss.stdout)
+            self.assertIsNotNone(m_hint, res_miss.stdout)
+            env_pass = _clean_env({
+                "HOME": str(fake_home),
+                "FOREMAN_HOME": str(home_app),
+                "CLAUDE_MEM_EXCLUDED_PROJECTS": m_hint.group(1),
+            })
+            res_pass = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=home_app, env=env_pass, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_pass.returncode, 0, res_pass.stdout + res_pass.stderr)
+            self.assertIn("PASS 3:", res_pass.stdout)
+            self.assertEqual(res_pass.stderr, "")
+
+            # 6. Raw URL containing trailing newline inside git config -> rejected fail-closed (invalid_config / FAIL 1).
+            tnl_dir = Path(tmp) / "trailing-nl"
+            _write_project_json(tnl_dir)
+            (tnl_dir / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+            _git("-C", str(tnl_dir), "init", "-q")
+            _git("-C", str(tnl_dir), "config", "remote.origin.url", "https://host.invalid/other/repo.git\n")
+            res_tnlp, data_tnlp = _run_probe(tnl_dir)
+            self.assertEqual(res_tnlp.returncode, 0, res_tnlp.stderr)
+            self.assertEqual(data_tnlp["mode"], "invalid_config")
+            res_tnld = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=tnl_dir, env=_clean_env({"FOREMAN_HOME": str(tnl_dir)}),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_tnld.returncode, 0)
+            self.assertIn("FAIL 1:", res_tnld.stdout)
+
     def test_default_preflight_keeps_legacy_foreman_home_passing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "example-app"
@@ -1383,6 +1513,22 @@ class FirstRunDocContractTests(unittest.TestCase):
         self.assertEqual(len(bad_matches), 1)
         bad_argv = shlex.split(bad_matches[0].group(1).replace("${CLAUDE_SKILL_DIR}", stamped_root))
         self.assertFalse(bad_argv[1].startswith(f"{stamped_root}/scripts/"))
+
+        # Positive control: quoted multiline fenced Bash command with backslash continuation parses intact.
+        fenced_good = (
+            "```bash\n"
+            'bash "${CLAUDE_SKILL_DIR}/scripts/init-project.sh" \\\n'
+            "  demo-app \\\n"
+            '  --root "/tmp/some root"\n'
+            "```\n"
+        )
+        good_joined = re.sub(r"\\\n[ \t]*", " ", fenced_good)
+        good_matches = list(bash_cmd_re.finditer(good_joined))
+        self.assertEqual(len(good_matches), 1)
+        good_argv = shlex.split(good_matches[0].group(1).replace("${CLAUDE_SKILL_DIR}", stamped_root))
+        self.assertEqual(good_argv[0], "bash")
+        self.assertEqual(good_argv[1], f"{stamped_root}/scripts/init-project.sh")
+        self.assertEqual(good_argv[2:], ["demo-app", "--root", "/tmp/some root"])
 
 
 if __name__ == "__main__":

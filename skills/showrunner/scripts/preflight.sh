@@ -38,7 +38,7 @@ field() { FOREMAN_PROJECT_FILE="$PROJECT_FILE" bash "$SKILL_DIR/scripts/project.
 # Modes:
 #   probe <project_file> <bootstrap_file> <ledger_file> <label> <here> <foreman_home>
 #   check-bootstrap <bootstrap_file> <project_file> <here>
-#   check-remotes <dir> <slug> <require_nonempty_slug: 0|1>
+#   check-git-remotes <dir> <foreman_home> <slug>
 run_preflight_py() {
   python3 -I -c '
 import ipaddress, json, os, re, subprocess, sys
@@ -92,21 +92,20 @@ def check_and_redact_path_at(path):
 def parse_remote_url(raw):
     """Return (match_url, display_url) or None if invalid/malformed."""
     from urllib.parse import urlsplit
+    if not raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        return None
     raw = raw.strip()
     if not raw:
         return None
-    if "\n" in raw or "\r" in raw or "\x00" in raw:
-        return None
     # Local filesystem paths
     if raw.startswith(("/", "./", "../")):
-        if any(ord(c) < 32 or ord(c) == 127 for c in raw):
-            return None
         cleaned = raw.split("?", 1)[0].split("#", 1)[0]
         return cleaned, cleaned
     if raw.lower().startswith("file://"):
-        if any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        try:
+            p = urlsplit(raw)
+        except ValueError:
             return None
-        p = urlsplit(raw)
         if p.username is not None or p.password is not None or "@" in p.netloc:
             return None
         if p.netloc.lower() not in ("", "localhost"):
@@ -245,30 +244,21 @@ def collect_remotes(directory):
         return "invalid", []
     if rr.returncode != 0:
         return "invalid", []
-    names = [line for line in rr.stdout.splitlines() if line]
+    names = [line for line in rr.stdout.split("\n") if line]
     if not names:
         return "none", []
+    cfg_env = {k: v for k, v in GIT_ENV.items() if k != "GIT_CONFIG"}
     results = []
     seen = set()
     for rname in names:
         raw_vals = []
-        # Invoke get-url --all and --push --all so mocked/hooked git commands fail closed cleanly.
-        for extra in (["--all", "--", rname], ["--push", "--all", "--", rname]):
-            try:
-                ru = subprocess.run(
-                    ["git", "-C", directory, "remote", "get-url", *extra],
-                    env=GIT_ENV, capture_output=True, text=True, check=False,
-                )
-            except Exception:
-                return "invalid", []
-            if ru.returncode != 0:
-                return "invalid", []
-        # Also read NUL-delimited config values directly to catch embedded newlines intact.
+        eff_vals = []
+        # Read NUL-delimited config values directly (with GIT_CONFIG unset) to catch embedded/trailing control bytes intact.
         for key in (f"remote.{rname}.url", f"remote.{rname}.pushurl"):
             try:
                 rc = subprocess.run(
                     ["git", "-C", directory, "config", "--null", "--get-all", key],
-                    env=GIT_ENV, capture_output=True, check=False,
+                    env=cfg_env, capture_output=True, check=False,
                 )
             except Exception:
                 return "invalid", []
@@ -282,7 +272,21 @@ def collect_remotes(directory):
                         raw_vals.append(chunk.decode("utf-8"))
                     except UnicodeDecodeError:
                         return "invalid", []
-        for raw in raw_vals:
+        # Also read effective fetch/push URLs from git remote get-url to catch insteadOf/pushInsteadOf rewrites.
+        for extra in (["--all", "--", rname], ["--push", "--all", "--", rname]):
+            try:
+                ru = subprocess.run(
+                    ["git", "-C", directory, "remote", "get-url", *extra],
+                    env=GIT_ENV, capture_output=True, text=True, check=False,
+                )
+            except Exception:
+                return "invalid", []
+            if ru.returncode != 0:
+                return "invalid", []
+            out_txt = ru.stdout[:-1] if ru.stdout.endswith("\n") else ru.stdout
+            if out_txt:
+                eff_vals.extend(out_txt.split("\n"))
+        for raw in raw_vals + eff_vals:
             parsed = parse_remote_url(raw)
             if parsed is None:
                 return "invalid", []
@@ -329,7 +333,8 @@ if cmd == "probe":
     ledger_is_symlink = os.path.islink(ledger_file)
     ledger_exists = ledger_is_symlink or os.path.exists(ledger_file)
     ledger_present = (not ledger_is_symlink) and os.path.isfile(ledger_file)
-    bootstrap_present = os.path.islink(bootstrap_file) or os.path.exists(bootstrap_file)
+    bootstrap_is_symlink = os.path.islink(bootstrap_file)
+    bootstrap_present = bootstrap_is_symlink or os.path.exists(bootstrap_file)
     foreman_dir = os.path.isdir(os.path.join(foreman_home, ".foreman"))
 
     git_state, _common, abs_common, is_linked_wt = probe_git(here)
@@ -371,6 +376,10 @@ if cmd == "probe":
     if ledger_exists and not ledger_present:
         out["mode"] = "invalid_config"
         out["reason"] = "ledger path (.foreman/state.md) is not a regular file"
+        emit()
+    if bootstrap_is_symlink:
+        out["mode"] = "invalid_config"
+        out["reason"] = "bootstrap.json must be a regular file"
         emit()
 
     bootstrap_repo = ""
@@ -596,9 +605,13 @@ if [ "$PROBE" -eq 1 ]; then
   exit $?
 fi
 
-# Reject damaged ledger path (symlink or directory) before any config/bootstrap fallback.
+# Reject damaged ledger path (symlink or directory) or any bootstrap.json symlink unconditionally.
 if [ -L "$LEDGER_FILE" ] || { [ -e "$LEDGER_FILE" ] && [ ! -f "$LEDGER_FILE" ]; }; then
   failc 1 "ledger path (.foreman/state.md) is not a regular file"
+  printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
+fi
+if [ -L "$BOOTSTRAP_FILE" ]; then
+  failc 1 "bootstrap.json must be a regular file"
   printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
 fi
 
@@ -607,7 +620,10 @@ fi
 # Once .foreman/state.md exists, the ledger governs.
 here_default="$(pwd -P)"
 if { [ -L "$BOOTSTRAP_FILE" ] || [ -e "$BOOTSTRAP_FILE" ]; } && [ ! -f "$LEDGER_FILE" ]; then
-  b_verdict="$(run_preflight_py check-bootstrap "$BOOTSTRAP_FILE" "$PROJECT_FILE" "$here_default")"
+  if ! b_verdict="$(run_preflight_py check-bootstrap "$BOOTSTRAP_FILE" "$PROJECT_FILE" "$here_default")"; then
+    failc 1 "bootstrap binding check failed (redacted)"
+    printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
+  fi
   if [ "$b_verdict" != "OK" ]; then
     failc 1 "${b_verdict#FAIL }"
     printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
@@ -677,27 +693,31 @@ case "$verdict" in PASS*) pass 0 "${verdict#PASS }" ;; *) failc 0 "${verdict#FAI
 
 # 1. Not inside the app repo
 slug="$(field repo.github)"
-g_verdict="$(run_preflight_py check-git-remotes "$PWD" "$FOREMAN_HOME" "$slug")"
-case "$g_verdict" in
-  PASS*) pass 1 "${g_verdict#PASS }" ;;
-  WARN*) warnc 1 "${g_verdict#WARN }" ;;
-  FAIL*) failc 1 "${g_verdict#FAIL }" ;;
-  SKIP) ;;
-  "CHECK_PATTERNS "*)
-    abs="${g_verdict#CHECK_PATTERNS }"
-    hit=""
-    while IFS= read -r pat; do
-      [ -n "$pat" ] && case "$abs" in *"$pat"*) hit="$pat" ;; esac
-    done <<EOF
+if ! g_verdict="$(run_preflight_py check-git-remotes "$PWD" "$FOREMAN_HOME" "$slug")"; then
+  failc 1 "remote boundary check failed (redacted)"
+else
+  case "$g_verdict" in
+    PASS*) pass 1 "${g_verdict#PASS }" ;;
+    WARN*) warnc 1 "${g_verdict#WARN }" ;;
+    FAIL*) failc 1 "${g_verdict#FAIL }" ;;
+    SKIP) ;;
+    "CHECK_PATTERNS "*)
+      abs="${g_verdict#CHECK_PATTERNS }"
+      hit=""
+      while IFS= read -r pat; do
+        [ -n "$pat" ] && case "$abs" in *"$pat"*) hit="$pat" ;; esac
+      done <<EOF
 $(field repo.path_patterns)
 EOF
-    if [ -n "$hit" ]; then
-      failc 1 "git common dir resolves into the app repo ($hit): $abs"
-    else
-      pass 1 "git common dir is $abs (not the app repo)"
-    fi
-    ;;
-esac
+      if [ -n "$hit" ]; then
+        failc 1 "git common dir resolves into the app repo ($hit): $abs"
+      else
+        pass 1 "git common dir is $abs (not the app repo)"
+      fi
+      ;;
+    *) failc 1 "remote boundary check failed (redacted)" ;;
+  esac
+fi
 
 # 2. Running in the foreman folder
 here="$(pwd -P)"
@@ -754,8 +774,10 @@ if os.path.basename(parent) in ("showrunner", "foreman"):
     hint = ("~" + scope[len(home):] + "/**") if (scope == home or scope.startswith(home + os.sep)) else os.path.join(scope, "**")
 else:
     hint = ("~" + fh[len(home):]) if (fh == home or fh.startswith(home + os.sep)) else fh
-print(("PASS folder excluded from claude-mem (%s, from %s)" if hit else
-       "WARN folder NOT excluded from claude-mem (%s, from %s): add %s to CLAUDE_MEM_EXCLUDED_PROJECTS in the main claude-mem settings") % (ent, src, hint))
+if hit:
+    print("PASS folder excluded from claude-mem (%s, from %s)" % (ent, src))
+else:
+    print("WARN folder NOT excluded from claude-mem (%s, from %s): add %s to CLAUDE_MEM_EXCLUDED_PROJECTS in the main claude-mem settings" % (ent, src, hint))
 PY
 )"
     case "$v" in PASS*) pass 3 "${v#PASS }" ;; *) warnc 3 "${v#WARN }" ;; esac
