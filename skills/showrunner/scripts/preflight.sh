@@ -102,9 +102,15 @@ try:
             sys.exit(1)
         netloc = f"{host}:{port}" if port is not None else host
         print(f"{netloc}{p.path}")
-    elif "@" in raw and ":" in raw.split("@", 1)[1]:
-        _, rest = raw.split("@", 1)
-        print(rest.replace(":", "/", 1))
+    elif ":" in raw.split("/", 1)[0]:
+        rest = raw.split("@", 1)[1] if "@" in raw.split(":", 1)[0] else raw
+        if "@" in rest:
+            sys.exit(1)
+        host, path = rest.split(":", 1)
+        path = path.lstrip("/")
+        if not host or not path:
+            sys.exit(1)
+        print(f"{host}/{path}")
     else:
         print(raw)
 except Exception:

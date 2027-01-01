@@ -40,18 +40,17 @@ def _parse_utc(value: str) -> datetime:
 
 def _check_and_project_merge_grant(
     grant: dict,
+    ledger: dict,
     *,
     expected_holder: str,
     expected_issue: str,
     expected_repo: str,
-    expected_epoch: int,
     expected_pr: int,
     expected_head_sha: str,
     now: str,
-    paused: bool = False,
 ) -> tuple[bool, str, dict | None]:
     """Apply Showrunner phases/grants.md Begin checks before projecting to Dev."""
-    if paused:
+    if ledger.get("paused") is not None:
         return False, "paused", None
     if grant.get("kind") != "merge":
         return False, "wrong_kind", None
@@ -66,7 +65,7 @@ def _check_and_project_merge_grant(
         return False, "wrong_issue", None
     if grant.get("repo") != expected_repo:
         return False, "wrong_repo", None
-    if grant.get("epoch") != expected_epoch:
+    if grant.get("epoch") != ledger.get("foreman_epoch"):
         return False, "wrong_epoch", None
     if grant.get("pr") != expected_pr:
         return False, "wrong_pr", None
@@ -176,7 +175,12 @@ class ShowrunnerPackageHygieneTests(unittest.TestCase):
         self.assertIn("traycer_configure_agent", open_ms)
 
     def test_user_prompts_use_dev_showrunner_not_legacy_foreman(self) -> None:
-        for rel in ("scripts/init-project.sh", "scripts/preflight.sh", "phases/init.md"):
+        for rel in (
+            "scripts/init-project.sh",
+            "scripts/preflight.sh",
+            "phases/init.md",
+            "templates/FEATURE_PLAN.md",
+        ):
             text = (SHOWRUNNER / rel).read_text(encoding="utf-8")
             self.assertNotIn("/foreman init", text, rel)
             self.assertNotIn("/foreman intake", text, rel)
@@ -332,6 +336,44 @@ class ShowrunnerProjectScriptTests(unittest.TestCase):
             self.assertIn("PASS 1:", combined)
             self.assertNotIn("is the app checkout", combined)
 
+    def test_preflight_normalizes_scp_ssh_origins(self) -> None:
+        cases = [
+            ("git@github.com:example-org/example-app.git", False, "FAIL 1:"),
+            ("github.com:example-org/example-app.git", False, "FAIL 1:"),
+            ("github.com:not-example-org/example-app.git", True, "PASS 1:"),
+        ]
+        for origin_url, should_pass, expected_marker in cases:
+            with self.subTest(origin=origin_url), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "example-app"
+                (folder / ".foreman").mkdir(parents=True)
+                (folder / ".foreman" / "project.json").write_text(
+                    EXAMPLE_PROJECT.read_text(encoding="utf-8"),
+                    encoding="utf-8",
+                )
+                (folder / ".foreman" / "state.md").write_text("# ledger\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True)
+                subprocess.run(
+                    ["git", "-C", str(folder), "remote", "add", "origin", origin_url],
+                    check=True,
+                )
+                env = dict(os.environ, FOREMAN_HOME=str(folder), FOREMAN_HARNESS="claude")
+                res = subprocess.run(
+                    ["bash", str(SHOWRUNNER / "scripts" / "preflight.sh")],
+                    cwd=folder,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                combined = res.stdout + res.stderr
+                if should_pass:
+                    self.assertEqual(res.returncode, 0, combined)
+                    self.assertNotIn("is the app checkout", combined)
+                else:
+                    self.assertNotEqual(res.returncode, 0, combined)
+                    self.assertIn("is the app checkout", combined)
+                self.assertIn(expected_marker, combined)
+
 
 class ProducerToConsumerContractTests(unittest.TestCase):
     def _managed_entry(self, **overrides):
@@ -409,26 +451,36 @@ class ProducerToConsumerContractTests(unittest.TestCase):
         self.assertTrue(gates.may_proceed, gates.detail)
 
         # Independently supplied Showrunner kind: merge producer grant fixture
-        # (literal bindings — not derived from consumer request/conformance objects).
+        # (literal bindings matching FOREMAN_STATE_TEMPLATE.md / phases/grants.md).
+        active_ledger = {"foreman_epoch": 5, "paused": None}
+        paused_ledger = {
+            "foreman_epoch": 5,
+            "paused": {
+                "since": "2027-01-01T00:00:00Z",
+                "by": "owner",
+                "reason": "hold",
+                "scope": "all",
+            },
+        }
         showrunner_grant = {
-            "id": "e1-mg-11",
+            "id": "e5-mg-11",
             "kind": "merge",
             "holder": "bot-orch-1",
             "issue": "OWNER/synthetic-repo#1",
             "repo": "OWNER/synthetic-repo",
             "pr": 11,
             "head_sha": "sha256:00000000000000000000000000000000000000000000000000000000000000a1",
-            "epoch": 1,
+            "epoch": 5,
             "state": "in_progress",
-            "issued_at": "2099-01-01T00:00:00Z",
+            "granted_at": "2099-01-01T00:00:00Z",
             "started_at": "2099-01-01T00:05:00Z",
             "expires": "2099-01-02T00:00:00Z",
+            "finish_by": "",
         }
         check_kwargs = dict(
             expected_holder="bot-orch-1",
             expected_issue="OWNER/synthetic-repo#1",
             expected_repo="OWNER/synthetic-repo",
-            expected_epoch=1,
             expected_pr=11,
             expected_head_sha="sha256:00000000000000000000000000000000000000000000000000000000000000a1",
             now="2099-01-01T12:00:00Z",
@@ -441,7 +493,9 @@ class ProducerToConsumerContractTests(unittest.TestCase):
         self.assertEqual((res_raw.outcome, res_raw.reason), ("invalid", "foreman_grant_missing"))
 
         # (b) Valid open grant passing Begin checks projects cleanly to accept.
-        ok, reason, projected = _check_and_project_merge_grant(showrunner_grant, **check_kwargs)
+        ok, reason, projected = _check_and_project_merge_grant(
+            showrunner_grant, active_ledger, **check_kwargs
+        )
         self.assertTrue(ok, reason)
         req_ok = copy.deepcopy(request_base)
         req_ok["foreman_grant"] = projected
@@ -450,21 +504,21 @@ class ProducerToConsumerContractTests(unittest.TestCase):
 
         # (c) Every Begin-check failure is rejected before projection.
         bad_cases = [
-            ("missing_started_at", {**showrunner_grant, "started_at": ""}, {}),
-            ("exact_expiry", {**showrunner_grant, "expires": "2099-01-01T12:00:00Z"}, {}),
-            ("wrong_issue", {**showrunner_grant, "issue": "OWNER/synthetic-repo#999"}, {}),
-            ("wrong_head_sha", {**showrunner_grant, "head_sha": "sha256:" + "e" * 64}, {}),
-            ("wrong_holder", {**showrunner_grant, "holder": "other-bot"}, {}),
-            ("wrong_repo", {**showrunner_grant, "repo": "other-org/other-repo"}, {}),
-            ("wrong_epoch", {**showrunner_grant, "epoch": 0}, {}),
-            ("wrong_state", {**showrunner_grant, "state": "issued"}, {}),
-            ("expired", {**showrunner_grant, "expires": "2099-01-01T11:59:59Z"}, {}),
-            ("paused", showrunner_grant, {"paused": True}),
+            ("missing_started_at", {**showrunner_grant, "started_at": ""}, active_ledger),
+            ("exact_expiry", {**showrunner_grant, "expires": "2099-01-01T12:00:00Z"}, active_ledger),
+            ("wrong_issue", {**showrunner_grant, "issue": "OWNER/synthetic-repo#999"}, active_ledger),
+            ("wrong_head_sha", {**showrunner_grant, "head_sha": "sha256:" + "e" * 64}, active_ledger),
+            ("wrong_holder", {**showrunner_grant, "holder": "other-bot"}, active_ledger),
+            ("wrong_repo", {**showrunner_grant, "repo": "other-org/other-repo"}, active_ledger),
+            ("wrong_epoch", {**showrunner_grant, "epoch": 4}, active_ledger),
+            ("wrong_state", {**showrunner_grant, "state": "issued"}, active_ledger),
+            ("expired", {**showrunner_grant, "expires": "2099-01-01T11:59:59Z"}, active_ledger),
+            ("paused", showrunner_grant, paused_ledger),
         ]
-        for expected_reason, candidate, extra in bad_cases:
+        for expected_reason, candidate, coord_ledger in bad_cases:
             with self.subTest(case=expected_reason):
                 ok_bad, bad_reason, proj_bad = _check_and_project_merge_grant(
-                    candidate, **{**check_kwargs, **extra}
+                    candidate, coord_ledger, **check_kwargs
                 )
                 self.assertFalse(ok_bad)
                 expected = "expired" if expected_reason == "exact_expiry" else expected_reason
@@ -574,14 +628,23 @@ class ProducerToConsumerContractTests(unittest.TestCase):
         self.assertIn("/dev:showrunner", goal_md)
         self.assertIn("goal_run.context_resets", goal_md)
         self.assertIn("Showrunner's audit phase", goal_md)
-        self.assertIn("foreman_grant", phase4_md)
-        self.assertIn("FOREMAN_HOME/.foreman/state.md", phase4_md)
-        self.assertIn("../showrunner/phases/grants.md", phase4_md)
-        self.assertIn("../dev-showrunner/phases/grants.md", phase4_md)
-        self.assertIn("started_at", phase4_md)
-        self.assertIn("now < expires", phase4_md)
-        self.assertIn("head_sha", phase4_md)
-        self.assertIn("foreman_mark", phase4_md)
+        for token in (
+            "foreman_grant",
+            "FOREMAN_HOME/.foreman/state.md",
+            "../showrunner/phases/grants.md",
+            "../dev-showrunner/phases/grants.md",
+            "holder",
+            "issue",
+            "repo",
+            "epoch",
+            "paused",
+            "started_at",
+            "now < expires",
+            "head_sha",
+            "check_gates",
+            "foreman_mark",
+        ):
+            self.assertIn(token, phase4_md)
         self.assertIn("never close or reopen\n   managed Issues directly", phase4_md)
 
 
