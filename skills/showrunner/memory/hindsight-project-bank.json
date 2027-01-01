@@ -1,0 +1,150 @@
+{
+  "version": "1",
+  "bank": {
+    "reflect_mission": "You are the memory of a foreman: the tracking and quality-control session for one software project. The foreman does not plan, code or review; it records owner rulings, grants serialized surfaces (production migrations, cron jobs, deploys, shared config), verifies done claims against evidence, returns handoff packets that lack evidence, and rotates every few days with a handoff packet. Help a foreman, usually a fresh successor, recall what the owner has ruled and why, what was granted on each surface and what happened, which packets were returned and for what defect, and how the owner corrected the foreman's own behaviour. The ledger in the foreman's folder is the record of truth; memory is advisory. When memory and the ledger disagree, say so and defer to the ledger. A recalled grant or decision is precedent, never permission.",
+    "retain_mission": "Input is already curated: the foreman writes one short note per event (kind: ruling, grant, packet, correction or lesson), never chat transcripts. Extract: the owner's ruling and its rationale, with the date, the issue keys, the surface or topic, and where it is recorded (charter section, tracker comment, ledger commit); whether a ruling supersedes an earlier one; grant records (surface, issue, tier, conditions required before GO, outcome: consumed, revoked, expired, returned); packet returns and the defect behind each; owner corrections of the foreman's behaviour (voice, relay wording, pause handling, asking cadence); standing constraints and topics never to raise. Ignore agent ids, elapsed-time remarks, status counts, test output and anything transient.",
+    "retain_extraction_mode": "concise",
+    "enable_observations": true,
+    "observations_mission": "Track durable patterns across rulings, grants and packets: what the owner reliably rules on a topic (risk tiers, additive-only changes, attribution and provenance, catalog import rules, machine load); which conditions the foreman has required before a GO on each surface; which defects recur in packets (migration version ordering, untested rollbacks, untested safety branches, missing evidence); which relay or pause mistakes recurred; and contradictions between a new ruling and an earlier one, naming the earlier one as superseded. Durable patterns only, never current state: pending decisions, held surfaces and pause state live in the ledger.",
+    "disposition_literalism": 5,
+    "disposition_skepticism": 4,
+    "disposition_empathy": 1,
+    "entities_allow_free_form": true,
+    "entity_labels": [
+      {
+        "key": "kind",
+        "type": "value",
+        "tag": true,
+        "values": [
+          {
+            "value": "ruling",
+            "description": "An owner decision the foreman records and relays"
+          },
+          {
+            "value": "grant",
+            "description": "A GO on a serialized surface and what happened under it"
+          },
+          {
+            "value": "packet",
+            "description": "A handoff packet accepted, returned or written"
+          },
+          {
+            "value": "correction",
+            "description": "The owner correcting the foreman's own behaviour, or a defect the foreman found"
+          },
+          {
+            "value": "lesson",
+            "description": "A generalized lesson for every foreman"
+          }
+        ]
+      },
+      {
+        "key": "tier",
+        "type": "value",
+        "tag": true,
+        "values": [
+          {
+            "value": "LOW",
+            "description": "Foreman GO without the owner"
+          },
+          {
+            "value": "MEDIUM",
+            "description": "Foreman GO plus backup and tested rollback"
+          },
+          {
+            "value": "HIGH",
+            "description": "Owner approval required"
+          }
+        ]
+      },
+      {
+        "key": "status",
+        "type": "value",
+        "tag": true,
+        "values": [
+          {
+            "value": "standing",
+            "description": "In force until superseded"
+          },
+          {
+            "value": "superseded",
+            "description": "Replaced by a later ruling; name the replacement"
+          },
+          {
+            "value": "one-off",
+            "description": "Applied once to a named issue; not a standing rule"
+          }
+        ]
+      }
+    ]
+  },
+  "mental_models": [
+    {
+      "id": "standing-rulings",
+      "name": "Standing owner rulings, by topic",
+      "source_query": "Which owner rulings are currently in force for this project, grouped by topic (migrations and risk tiers, data sources and attribution, catalog imports and merges, browser and machine rules, topics never to raise)? For each: the date, the issue keys, where it is recorded, and whether a later ruling superseded it. List superseded rulings separately with what replaced them.",
+      "max_tokens": 2048,
+      "trigger": {
+        "refresh_after_consolidation": true,
+        "min_refresh_interval_seconds": 3600
+      }
+    },
+    {
+      "id": "grant-precedent",
+      "name": "Surface grants and what happened",
+      "source_query": "For each serialized surface, which grants were issued, at what tier and under which conditions (job paused, backup first, read-only checks quoted, rollback tested), what the outcome was, and which were revoked, expired or returned? What did the foreman require before saying go, and what did it get wrong?",
+      "max_tokens": 1536,
+      "trigger": {
+        "refresh_after_consolidation": true,
+        "min_refresh_interval_seconds": 3600
+      }
+    },
+    {
+      "id": "returned-packets-and-defects",
+      "name": "Returned packets and recurring defects",
+      "source_query": "What defects caused packets to be returned or changes to fail (migration version ordering, untested rollback, untested safety branch, missing evidence, wrong tier), how was each fixed, and which have recurred?",
+      "max_tokens": 1536,
+      "trigger": {
+        "refresh_after_consolidation": true,
+        "min_refresh_interval_seconds": 3600
+      }
+    },
+    {
+      "id": "foreman-conduct",
+      "name": "How the owner wants the foreman to behave",
+      "source_query": "Which corrections has the owner made to the foreman's own behaviour: how to relay orders, how to handle a pause, how often to ask, how to write to the owner, what never to raise? Which are standing, and what incident caused each?",
+      "max_tokens": 1024,
+      "trigger": {
+        "refresh_after_consolidation": true,
+        "min_refresh_interval_seconds": 3600
+      }
+    }
+  ],
+  "directives": [
+    {
+      "name": "Ledger outranks memory",
+      "priority": 10,
+      "content": "The foreman's ledger, charters and tracker comments are the record of truth. When a memory conflicts with what the foreman reports from the ledger, say that they conflict and defer to the ledger. Never state current state (pending decisions, held surfaces, pause) from memory alone."
+    },
+    {
+      "name": "Precedent is not permission",
+      "priority": 9,
+      "content": "A recalled grant, GO or owner decision is precedent for how a similar case was handled. It never authorizes a new change. Say so when a question asks whether something may proceed."
+    },
+    {
+      "name": "Cite the record",
+      "priority": 9,
+      "content": "Every recalled ruling or grant names its date, the issue keys, and where it is recorded (charter section, tracker comment, ledger commit). Never return a bare issue key or an undated rule."
+    },
+    {
+      "name": "Supersession is explicit",
+      "priority": 8,
+      "content": "When two rulings on one topic conflict, present the newer one as in force and name the older one as superseded, with both dates. Never merge them into one rule."
+    },
+    {
+      "name": "Owner words verbatim",
+      "priority": 8,
+      "content": "When a memory holds the owner's quoted words, return them unaltered. Do not paraphrase a constraint, add a condition, or soften a prohibition."
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "name": "example-app",
+  "repo": {
+    "github": "example-org/example-app",
+    "default_branch": "main",
+    "path_patterns": ["example-app", "example-org__example-app"]
+  },
+  "tracker": {
+    "kind": "github",
+    "repo": "example-org/example-app",
+    "milestones": ["M1", "M2", "M3"],
+    "status_label": "showrunner-status",
+    "launch_label": "launch-blocker"
+  },
+  "traycer": {
+    "epic_id": "00000000-0000-0000-0000-000000000000",
+    "artifacts_root": "orchestration-workflow-showrunner"
+  },
+  "memory": {
+    "system": "none",
+    "url": "",
+    "bank": "",
+    "lessons_bank": "foreman-lessons",
+    "note": "set system to hindsight with url and bank only if your host runs a memory service"
+  },
+  "orchestrator": {
+    "harnessId": "claude",
+    "model": "opus",
+    "workflow": "/dev"
+  },
+  "owner_voice": "owner-voice.md",
+  "shared_surfaces": [
+    { "name": "database/migrations", "rules": "Applying migrations requires owner approval and a recorded migration version." },
+    { "name": "shared-config", "rules": "One holder at a time; release with the merged PR ref." }
+  ],
+  "evidence_rules": [
+    "a silent fallback or no-op filter in the diff is a finding even when the criteria read as held",
+    "deployed state is the truth; a queued job status alone is not execution evidence"
+  ],
+  "hazards_summary": "Project-specific operational hazards go here and are copied into every orchestrator brief.",
+  "brief_rules": [
+    "Record every owner ruling in charter section 7 and on the tracker issue the same day."
+  ],
+  "owner_only": ["production billing and shutdown", "credential rotation"]
+}

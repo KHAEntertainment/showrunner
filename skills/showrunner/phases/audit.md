@@ -1,0 +1,18 @@
+# audit <milestone>
+
+Verifies every issue marked Done in a milestone since the ledger's `last_audit_at` for it. The audit exists because a tracker status is a claim, not evidence.
+
+For each Done issue:
+
+1. **PR merged.** The issue's PR number (from the issue, its links, or the orchestrator's report). `rtk gh pr view <n> --repo <repo.github> --json number,state,mergeCommit,mergedAt`. State must be `MERGED` with a commit.
+2. **Post-merge verification record.** The workflow's post-merge record for that PR: in the orchestrator's state file (`.agent/dev-state.md` for `/dev`; ask the orchestrator to quote it) or as a PR comment. Must exist and must postdate the merge.
+3. **Criteria hold.** `get_issue(key)`, then re-read its acceptance criteria against the merged change: the PR diff summary (`--json files` on that one PR only) and any evidence the project's `evidence_rules` name (a recorded migration version, a deploy ref, a quoted read-only query result from the orchestrator or operator). Each criterion gets held / not held / not checkable.
+4. **Hazards.** Apply every line of `evidence_rules`; a criterion proven only by evidence those rules reject is **not held**. Missing or contradictory evidence returns to the orchestrator for Dev to resolve; the foreman does not repeat implementation verification.
+
+**Merged-but-open sweep (owner, 2026-10-08; 0.3.6).** Also audit every **open** issue in the milestone whose PR is merged (a PR whose title, branch or body carries the key; `/dev` PRs often do not use closing keywords, so the tracker never moves). The first audit of a milestone looks back with no date limit; later audits only since `last_audit_at`. Run checks 1–4 on each. `verified`: `close(key)` and `comment` the evidence; this is the one state change the foreman makes on its own, and it is allowed from the first audit (owner, 2026-10-08): the three-audit gate below covers reopening only. `failed` or `unverifiable`: leave it open and treat it as a failed audit below. Partly shipped (some criteria held): leave it open and `comment` which criteria remain. **Body refresh (0.3.11):** if this audit changes which criteria hold, also refresh the status block in the issue body with `update_body` (read the body first and replace only the status block; `trackers/README.md` rules), so the body matches the tracker. A merge that moves no criterion gets the comment only, never a body rewrite. Intake never edits bodies; this sweep is the one place that does. (Seen: an early project's issue body still read as unshipped while three of four children were Done, and another proposed work a PR had already merged.)
+
+Outcome per issue: `verified`, `failed: <criterion or missing evidence>`, or `unverifiable: <why>`.
+
+**Failed audits.** Until the owner has reviewed the first three audits (ledger `audits_reviewed_by_owner`), the foreman **proposes and waits**: a `comment` on the issue with the finding, and the owner decides reopen or accept. After three reviewed audits the owner may authorize direct reopening; until then never reopen or otherwise change the state of an issue that failed an audit. The gate does not apply to a `verified` sweep close (above).
+
+Record: a `comment` per audited issue with the outcome and evidence identifiers; the keys the sweep closed; ledger `last_audit_at` for the milestone and the counts; charter exit criteria table updated where an audit proved one. Commit. Reply to the owner in owner voice: counts in one line, then every failed or unverifiable issue named with key and title and the reason in plain words; a failed audit that needs a reopen-or-accept answer is a card in the decisions queue (0.3.11).

@@ -1,0 +1,38 @@
+{
+  "version": "1",
+  "bank": {
+    "reflect_mission": "You are the shared lesson book for every foreman session across projects. A foreman is the tracking and quality-control session for one project; it rotates every few days and a successor starts from a handoff packet. Help a successor avoid repeating process mistakes: relay wording, pause handling, rotation checks, review-runner pitfalls, untested safety jobs. Lessons are advisory; each project's ledger is its record of truth.",
+    "retain_mission": "Input is curated: one short lesson per note, written by a foreman or the strategy session after an incident. Extract the lesson, the incident that caused it, the date, and which project it came from. Ignore agent ids and project-specific state.",
+    "retain_extraction_mode": "concise",
+    "enable_observations": true,
+    "observations_mission": "Track which lessons recur across projects and which process steps keep failing (relays, pauses, rotations, reviews, safety jobs). Durable patterns only.",
+    "disposition_literalism": 5,
+    "disposition_skepticism": 4,
+    "disposition_empathy": 1,
+    "entities_allow_free_form": true
+  },
+  "mental_models": [
+    {
+      "id": "foreman-playbook",
+      "name": "Foreman playbook: lessons by process step",
+      "source_query": "Grouped by process step (relaying owner orders, pausing and resuming, rotating and starting as a successor, granting surfaces, running reviews, trusting safety jobs): what lessons exist, what incident caused each, and which have recurred across projects?",
+      "max_tokens": 1536,
+      "trigger": {
+        "refresh_after_consolidation": true,
+        "min_refresh_interval_seconds": 3600
+      }
+    }
+  ],
+  "directives": [
+    {
+      "name": "Ledger outranks memory",
+      "priority": 10,
+      "content": "Each project's ledger is its record of truth. A lesson explains how to act; it never states a project's current state."
+    },
+    {
+      "name": "Owner words verbatim",
+      "priority": 8,
+      "content": "When a lesson quotes the owner, return the words unaltered; do not paraphrase a constraint or add a condition."
+    }
+  ]
+}
