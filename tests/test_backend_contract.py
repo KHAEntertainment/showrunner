@@ -353,7 +353,7 @@ class BackendContractTests(unittest.TestCase):
             "`auto`",
             "auto_accept_edits",
             "`ambient`",
-            "traycer_ambient_default",
+            "profile_source: traycer_ambient_default",
             "git rev-parse --git-common-dir",
             "~/.traycer",
         ):
@@ -364,7 +364,7 @@ class BackendContractTests(unittest.TestCase):
             re.search(r'permission_mode\s*:\s*["\']?(?:supervised|auto_accept_edits)["\']?', template)
         )
         self.assertIn("`ambient`", template)
-        self.assertIn("traycer_ambient_default", template)
+        self.assertIn("profile_source: traycer_ambient_default", template)
 
     def test_route_precedence_validation_and_last_used(self) -> None:
         adapter = self.read("backends/traycer.md")
