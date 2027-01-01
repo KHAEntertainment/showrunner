@@ -8,6 +8,43 @@ build metadata in `skills/dev/SKILL.md` (`2.0.0+upstream.3e87db0`). Entries belo
 `v2.0.0` predate that scheme: they use `custom-vX.Y.Z-upstream.SHA` headings and
 record upstream SHAs as plain text in their `### Upstream` blocks.
 
+## v2.3.0 — 2027-01-01
+
+### Added
+
+- The `dev` plugin and both installers now ship `/dev:showrunner` (alias
+  `/showrunner`) alongside `/dev` and `/dev:readme-authoring`. The validator,
+  migration tests and suite parity checks cover all three skills.
+  `goal.md` and `phase4.md` specify the records `/dev` passes to Showrunner
+  on managed runs. `tests/test_showrunner_package.py` checks the package
+  and that contract (#199, PR #277).
+- On first run under Traycer 2.0, `/dev:showrunner` uses a read-only
+  `preflight.sh --probe` to decide where to start. Setup can reuse a
+  verified coordinator, including one in `~/foreman/<name>`. For a new
+  coordinator, `init-project.sh` creates `~/showrunner/<name>`. Setup
+  creates the `Showrunner: <name>` bot and rebinds its workspace with
+  `routing: "hold"` before its first turn. The link in
+  `.foreman/bootstrap.json` prevents duplicate setup. Turn 1 checks
+  readiness against the setup receipt and stops. Outside Traycer, setup
+  declines without writing state or changing `.dev.json`. Standalone
+  `/dev` still works. `tests/test_showrunner_first_run.py` covers these
+  paths (#275, PR #278).
+
+### Changed
+
+- The Traycer adapter, backend contract, validator and documentation now
+  follow the Traycer 2.0 CLI. They no longer rely on `--surface`,
+  `agent inbox` or role claims. Antigravity (`antigravity`) can lead
+  from Traycer chat or the GUI using the `H1` ledger checkpoint fallback
+  (#274, PR #276).
+- Showrunner retains `.foreman/` and `foreman_*` as internal aliases for
+  configuration and ledger keys until #243. All 53 fixtures in
+  `docs/v2.2/contracts/` remain unchanged.
+
+### Upstream
+
+Base unchanged (`upstream.3e87db0`). No new upstream source incorporated.
+
 ## v2.2.0 — 2026-12-31
 
 ### Added

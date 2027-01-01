@@ -1,6 +1,6 @@
-# Traycer 2.0 runtime contract — staged candidate
+# Traycer 2.0 runtime contract
 
-Read at startup and before dispatch, custody transfer, owner questions or scheduler changes. This contract replaces legacy role-registry and owner-access assumptions in the 0.3.15 text; pause, grants, evidence, review and production gates otherwise remain unchanged. Installing this candidate is a separate owner action. Never load it into an active pilot or replace a bound skill mid-session.
+Read at startup and before dispatch, custody transfer, owner questions or scheduler changes. This contract replaces legacy role-registry and owner-access assumptions in the 0.3.15 text; pause, grants, evidence, review and production gates otherwise remain unchanged. Never replace a bound skill mid-session.
 
 ## Identity and visibility
 
