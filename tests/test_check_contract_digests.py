@@ -335,6 +335,7 @@ class TestCheckContractDigests(unittest.TestCase):
                     self.assertNotIn("OK:", out)
 
     def test_fenced_example_before_real_section_passes_for_backtick_and_tilde(self):
+        stale = "0" * 64
         for fence in ("```", "~~~"):
             with self.subTest(fence=fence):
                 with tempfile.TemporaryDirectory() as tmp:
@@ -343,14 +344,15 @@ class TestCheckContractDigests(unittest.TestCase):
                     correct = aggregate(builder.files)
                     builder.write_raw(
                         "# fixtures\n\n"
-                        + self._fenced_section(builder.files, correct, fence=fence)
+                        + self._fenced_section(builder.files, stale, fence=fence)
                         + "\n"
                         + self._canonical_section(builder.files, correct)
                     )
                     code, out = run_main(root)
                     self.assertEqual(code, 0, out)
-                    self.assertIn(f"OK: 3 fixtures match", out)
+                    self.assertIn("OK: 3 fixtures match", out)
                     self.assertIn(correct, out)
+                    self.assertNotIn(stale, out)
 
     def test_four_char_fence_ignores_shorter_and_info_closing_lines(self):
         for ch in ("`", "~"):
@@ -364,6 +366,7 @@ class TestCheckContractDigests(unittest.TestCase):
                         f"{ch * 4}markdown\n"
                         "## Fixture digest index\n"
                         f"{ch * 3}\n"
+                        "## Fixture digest index\n"
                         f"{ch * 4}not-a-close\n"
                         "## Fixture digest index\n"
                         f"{ch * 5}   \t\n\n"
@@ -629,6 +632,241 @@ class TestCheckContractDigests(unittest.TestCase):
                 code, out = run_main(root)
                 self.assertEqual(code, 1)
                 self.assertIn("aggregate digest declared more than once", out)
+
+        with self.subTest(case="mutated_fixture_bytes"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                builder = build_tree(root)
+                correct = aggregate(builder.files)
+                original = (root / CONTRACTS / "index.md").read_text(encoding="utf-8")
+                builder.write_raw(
+                    self._fenced_section(builder.files, stale, fence="~~~")
+                    + "\n" + original
+                )
+                (root / two).write_bytes(b"tampered two")
+                code, out = run_main(root)
+                self.assertEqual(code, 1)
+                self.assertIn(two, out)
+                self.assertIn("digest mismatch", out)
+                self.assertIn(digest(b"two"), out)
+                self.assertIn(digest(b"tampered two"), out)
+                self.assertIn("aggregate digest mismatch", out)
+                self.assertIn(correct, out)
+
+    def test_non_commonmark_line_separators_do_not_split_fence(self):
+        stale = "0" * 64
+        for sep in ("\u2028", "\u0085", "\f"):
+            for fence in ("```", "~~~"):
+                with self.subTest(sep=repr(sep), fence=fence, mode="fenced_only"):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        builder = build_tree(root)
+                        correct = aggregate(builder.files)
+                        builder.write_raw(
+                            "# fixtures\n\n"
+                            f"{fence}md\n"
+                            f"{fence}{sep}still-code\n"
+                            + self._canonical_section(builder.files, correct)
+                            + f"{fence}\n"
+                        )
+                        code, out = run_main(root)
+                        self.assertEqual(code, 1, out)
+                        self.assertIn("no rows under '## Fixture digest index'", out)
+
+                with self.subTest(sep=repr(sep), fence=fence, mode="invalid_real_after"):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        builder = build_tree(root)
+                        correct = aggregate(builder.files)
+                        builder.write_raw(
+                            "# fixtures\n\n"
+                            f"{fence}md\n"
+                            f"{fence}{sep}still-code\n"
+                            + self._canonical_section(builder.files, correct)
+                            + f"{fence}\n\n"
+                            + self._canonical_section(builder.files, stale)
+                        )
+                        code, out = run_main(root)
+                        self.assertEqual(code, 1, out)
+                        self.assertIn("aggregate digest mismatch", out)
+                        self.assertIn(stale, out)
+                        self.assertIn(correct, out)
+
+    def test_html_comment_blocks_suppress_fences_and_preserve_real_section(self):
+        stale = "0" * 64
+        for fence in ("```", "~~~"):
+            with self.subTest(case="multiline_comment_before_section", fence=fence):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    builder = build_tree(root)
+                    correct = aggregate(builder.files)
+                    builder.write_raw(
+                        "# fixtures\n\n"
+                        "<!--\n"
+                        f"{fence}\n"
+                        "## Fixture digest index\n"
+                        "-->\n\n"
+                        + self._canonical_section(builder.files, correct)
+                    )
+                    code, out = run_main(root)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("OK: 3 fixtures match", out)
+
+            with self.subTest(case="single_line_comment_before_section", fence=fence):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    builder = build_tree(root)
+                    correct = aggregate(builder.files)
+                    builder.write_raw(
+                        "# fixtures\n\n"
+                        f"<!-- {fence} -->\n\n"
+                        + self._canonical_section(builder.files, correct)
+                    )
+                    code, out = run_main(root)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("OK: 3 fixtures match", out)
+
+            with self.subTest(case="comment_opener_inside_fence", fence=fence):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    builder = build_tree(root)
+                    correct = aggregate(builder.files)
+                    builder.write_raw(
+                        "# fixtures\n\n"
+                        f"{fence}markdown\n"
+                        "<!-- unclosed inside code example\n"
+                        "## Fixture digest index\n"
+                        f"{fence}\n\n"
+                        + self._canonical_section(builder.files, correct)
+                    )
+                    code, out = run_main(root)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("OK: 3 fixtures match", out)
+
+        with self.subTest(case="unclosed_comment_hides_section"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                builder = build_tree(root)
+                correct = aggregate(builder.files)
+                builder.write_raw(
+                    "# fixtures\n\n"
+                    "<!--\n"
+                    + self._canonical_section(builder.files, correct)
+                )
+                code, out = run_main(root)
+                self.assertEqual(code, 1)
+                self.assertIn("no rows under '## Fixture digest index'", out)
+
+        with self.subTest(case="comment_inside_real_section_ignored"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                builder = build_tree(root)
+                correct = aggregate(builder.files)
+                builder.write_raw(
+                    "# fixtures\n\n"
+                    "## Fixture digest index\n\n"
+                    "| Fixture | SHA-256 |\n| --- | --- |\n"
+                    + rows_block(builder.files) + "\n\n"
+                    "<!--\n"
+                    "# Not a real heading\n"
+                    f"| `fixtures/sc-9/fake.json` | `{stale}` |\n"
+                    + aggregate_line(stale) + "\n"
+                    "-->\n\n"
+                    + aggregate_line(correct) + "\n"
+                )
+                code, out = run_main(root)
+                self.assertEqual(code, 0, out)
+                self.assertIn("OK: 3 fixtures match", out)
+
+    def test_fenced_example_inside_list_item(self):
+        stale = "0" * 64
+        items = [
+            ("unordered_tilde", "- ", "~~~", "text", "  "),
+            ("ordered_backtick", "1. ", "```", "md", "   "),
+            ("ordered_two_digit", "10. ", "```", "md", "    "),
+        ]
+        for label, marker, fence, info, close_pad in items:
+            with self.subTest(label=label, real="valid"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    builder = build_tree(root)
+                    correct = aggregate(builder.files)
+                    builder.write_raw(
+                        "# fixtures\n\n"
+                        f"{marker}{fence}{info}\n"
+                        f"{close_pad}## Fixture digest index\n"
+                        f"{close_pad}{aggregate_line(stale)}\n"
+                        f"{close_pad}{fence}\n\n"
+                        + self._canonical_section(builder.files, correct)
+                    )
+                    code, out = run_main(root)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("OK: 3 fixtures match", out)
+                    self.assertNotIn(stale, out)
+
+            with self.subTest(label=label, real="invalid"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    builder = build_tree(root)
+                    correct = aggregate(builder.files)
+                    builder.write_raw(
+                        "# fixtures\n\n"
+                        f"{marker}{fence}{info}\n"
+                        f"{close_pad}## Fixture digest index\n"
+                        f"{close_pad}{fence}\n\n"
+                        + self._canonical_section(builder.files, stale)
+                    )
+                    code, out = run_main(root)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("aggregate digest mismatch", out)
+                    self.assertIn(stale, out)
+                    self.assertIn(correct, out)
+
+        with self.subTest(label="dedent_closes_list_item_fence"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                builder = build_tree(root)
+                correct = aggregate(builder.files)
+                builder.write_raw(
+                    "# fixtures\n\n"
+                    "- ~~~text\n"
+                    "  ## Fixture digest index\n"
+                    "\n"
+                    + self._canonical_section(builder.files, correct)
+                )
+                code, out = run_main(root)
+                self.assertEqual(code, 0, out)
+                self.assertIn("OK: 3 fixtures match", out)
+
+        with self.subTest(label="tab_inside_list_item_does_not_dedent_early"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                builder = build_tree(root)
+                correct = aggregate(builder.files)
+                builder.write_raw(
+                    "# fixtures\n\n"
+                    "- ~~~text\n"
+                    "\t## Fixture digest index\n"
+                    "  ~~~\n\n"
+                    + self._canonical_section(builder.files, correct)
+                )
+                code, out = run_main(root)
+                self.assertEqual(code, 0, out)
+                self.assertIn("OK: 3 fixtures match", out)
+
+        with self.subTest(label="five_spaces_after_marker_is_not_a_fence"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                builder = build_tree(root)
+                correct = aggregate(builder.files)
+                builder.write_raw(
+                    "# fixtures\n\n"
+                    "-     ```md\n\n"
+                    + self._canonical_section(builder.files, correct)
+                )
+                code, out = run_main(root)
+                self.assertEqual(code, 0, out)
+                self.assertIn("OK: 3 fixtures match", out)
 
 
 if __name__ == "__main__":

@@ -34,36 +34,90 @@ TABLE_HEADING = "## Fixture digest index"
 
 ROW_RE = re.compile(r"^\| `(?P<path>fixtures/[^`]+)` \| `(?P<digest>[0-9a-f]{64})` \|")
 AGGREGATE_RE = re.compile(r"\*\*Aggregate digest \([^)]*\):\*\* `(?P<digest>[0-9a-f]{64})`")
+LINE_SPLIT_RE = re.compile(r"\r\n?|\n")
+HTML_COMMENT_OPEN_RE = re.compile(r"^ {0,3}<!--")
 FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<run>`{3,}|~{3,})(?P<info>.*)$")
-FENCE_CLOSE_RE = re.compile(r"^ {0,3}(?P<run>`{3,}|~{3,})[ \t]*$")
+LIST_FENCE_OPEN_RE = re.compile(
+    r"^(?P<prefix> {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4})(?P<run>`{3,}|~{3,})(?P<info>.*)$"
+)
+FENCE_CLOSE_RE = re.compile(r"^(?P<indent> *)(?P<run>`{3,}|~{3,})[ \t]*$")
+
+
+def _leading_cols(line: str) -> int:
+    """Return the visual column of the first non-space/tab character (tab stop 4)."""
+    col = 0
+    for ch in line:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - (col % 4)
+        else:
+            break
+    return col
 
 
 def _unfenced_lines(text: str):
-    """Yield lines outside CommonMark fenced code blocks (backtick or tilde).
+    """Yield lines outside CommonMark fenced code blocks and HTML comments.
 
-    Follows CommonMark fenced code block rules: up to 3 leading spaces; opening
-    fence is 3+ backticks or 3+ tildes (a backtick opening info string cannot
-    contain backticks, so inline spans like ```code``` do not open a fence);
-    closing fence uses at least as many of the same character followed only by
-    optional spaces or tabs; an unclosed fence runs to EOF."""
+    Uses CommonMark §2.1 line splitting (LF, CR, or CRLF only) so characters
+    such as U+2028, U+0085, and form feed cannot split a closing fence line.
+    Outside a fence, CommonMark §4.6 type 2 HTML comment blocks (up to 3
+    leading spaces before ``<!--`` through a line containing ``-->``) are
+    ignored so fence-like markers inside comments cannot open a fence; ``<!--``
+    inside an already-open fence is ordinary code. Fenced code blocks follow
+    CommonMark rules (3+ backticks or tildes, up to 3 leading spaces or after
+    a list-item marker, no backticks in a backtick opening info string, closing
+    fence >= opening length of the same character with optional trailing spaces
+    or tabs only, unclosed fence runs to EOF)."""
     fence_char = ""
     fence_len = 0
-    for line in text.splitlines():
+    fence_min_indent = 0
+    in_html_comment = False
+    for line in LINE_SPLIT_RE.split(text):
         if fence_char:
-            close = FENCE_CLOSE_RE.match(line)
-            if close:
-                run = close.group("run")
-                if run[0] == fence_char and len(run) >= fence_len:
-                    fence_char = ""
-                    fence_len = 0
+            if (
+                fence_min_indent > 0
+                and line.strip(" \t") != ""
+                and _leading_cols(line) < fence_min_indent
+            ):
+                fence_char = ""
+                fence_len = 0
+                fence_min_indent = 0
+            else:
+                close = FENCE_CLOSE_RE.match(line)
+                if close:
+                    indent = len(close.group("indent"))
+                    run = close.group("run")
+                    if (
+                        fence_min_indent <= indent <= fence_min_indent + 3
+                        and run[0] == fence_char
+                        and len(run) >= fence_len
+                    ):
+                        fence_char = ""
+                        fence_len = 0
+                        fence_min_indent = 0
+                continue
+        if in_html_comment:
+            if "-->" in line:
+                in_html_comment = False
+            continue
+        if HTML_COMMENT_OPEN_RE.match(line):
+            if "-->" not in line:
+                in_html_comment = True
             continue
         opening = FENCE_OPEN_RE.match(line)
+        min_indent = 0
+        if not opening:
+            opening = LIST_FENCE_OPEN_RE.match(line)
+            if opening:
+                min_indent = len(opening.group("prefix"))
         if opening:
             run = opening.group("run")
             info = opening.group("info")
             if run[0] == "~" or "`" not in info:
                 fence_char = run[0]
                 fence_len = len(run)
+                fence_min_indent = min_indent
                 continue
         yield line
 
