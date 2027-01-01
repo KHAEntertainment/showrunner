@@ -56,8 +56,9 @@ esac
 [ -n "$ORCH_WORKFLOW" ] || { printf '--orchestrator-workflow must not be empty\n' >&2; exit 1; }
 
 if [ "$MEMORY_URL_STDIN" -eq 1 ]; then
-  IFS= read -r MEMORY_URL || true
-  MEMORY_URL="${MEMORY_URL%$'\r'}"
+  # Capture the entire stdin payload (preserving multi-line input and outer whitespace).
+  MEMORY_URL="$(cat; printf x)"
+  MEMORY_URL="${MEMORY_URL%x}"
 fi
 
 case "$MEMORY" in
@@ -127,14 +128,18 @@ def valid_hostname(netloc, host):
         return True
     except ValueError:
         pass
-    if len(host) > 253 or host.startswith(".") or host.endswith("."):
+    if len(host) > 253 or host.startswith("."):
+        return False
+    if host.endswith("."):
+        host = host[:-1]
+    if not host or host.endswith("."):
         return False
     labels = host.split(".")
     label_re = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
     return all(label_re.fullmatch(lbl) for lbl in labels)
 
 if memory == "hindsight":
-    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in memory_url) or "\\" in memory_url:
+    if any(ord(c) >= 128 or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in memory_url) or "\\" in memory_url:
         print("invalid memory URL (redacted)", file=sys.stderr)
         sys.exit(1)
     if "?" in memory_url or "#" in memory_url:

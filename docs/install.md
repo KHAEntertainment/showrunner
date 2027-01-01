@@ -98,10 +98,10 @@ Type it yourself at any time:
 On Claude Code older than 2.1.265, a plugin install needs the full name,
 `/dev:dev`. For README work, invoke `/dev:readme-authoring`. For milestone
 tracking and quality-control coordination, invoke `/dev:showrunner` (or
-`/showrunner` where accepted as an owner-intent alias). Under Traycer 2.0,
-running `/dev:showrunner` from a project checkout confirms setup via card,
-creates a separate coordinator home (`~/showrunner/<name>` by default; reuses
-existing `~/foreman/<name>` homes), launches and rebinds one
+`/showrunner` where accepted as an owner-intent alias). Under Traycer 2.0, when host pre-turn workspace rebind and memory isolation are
+verified, running `/dev:showrunner` from a project checkout confirms setup via
+card, creates a separate coordinator home (`~/showrunner/<name>` by default;
+reuses existing `~/foreman/<name>` homes), launches and rebinds one
 `Showrunner: <name>` bot (`routing: "hold"`), posts a clickable link, and sends
 a setup-only readiness check (zero backlog scans, tracker writes, timers, or
 orchestrator launches). Without Traycer tools, `/dev:showrunner` declines
