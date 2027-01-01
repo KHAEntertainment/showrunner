@@ -54,9 +54,10 @@ The foreman is the tracking and quality-control session for one project. It owns
 **Entry-context detection (first-run & non-Traycer routing).** Before running the established-coordinator checks below:
 
 1. **Non-Traycer / standalone session:** if `traycer_get_self` or Traycer bot/agent tools are absent, decline cleanly in owner voice: state that the multi-orchestrator Showrunner coordinator currently requires Traycer, point to standalone `/dev` as the working path, **write nothing to `.dev.json`**, leave standalone `/dev` operational, and stop. (Stateless in `#275`; persistence deferred to `#244`.)
-2. **Read-only directory probe:** run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --probe` (using `harness` from `traycer_get_self`).
-   - `configured` → continue with the Pause-first check and steps 1–4 below, then the requested phase (`status` by default).
-   - `init_pending` → run steps 1–4 below (allowing Check 0 `TODO` fields and Check 8 missing ledger only), then resume `phases/init.md` § Existing coordinator home.
+2. **Read-only directory probe:** run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --probe` (using `harness` from `traycer_get_self`). Route across the three coordinator startup paths (plus first-run bootstrap):
+   - **Receipt-only Turn-1 readiness check** (when invoked by the first-run bootstrap startup brief on a freshly created coordinator bot — this narrow check never starts the normal coordinator workflow from an agent message): run **only** independent safety checks (`cwd == FOREMAN_HOME`, active workspaces allowing Traycer's `~/.traycer` host-support co-mount on Antigravity, loaded skill path, exposed memory boundary, not inside app repo); skip Check 0 `TODO` failure, Check 7 tracker lookup, and Check 8 missing ledger; post the one short setup-only readiness check and stop.
+   - `configured` → continue with the Pause-first check and steps 1–4 below (full `preflight.sh` + Check 7 + Check 10), then the requested phase (`status` by default).
+   - `init_pending` → run independent safety checks first (not inside app repo, expected folder, memory boundary), route directly to `phases/init.md` § Existing coordinator home to resolve `TODO` fields, **defer Check 7 (tracker milestones) until tracker identity is confirmed**, then run full preflight validation (`preflight.sh` + Check 7) before creating `.foreman/state.md`.
    - `app_checkout` or `uninitialized` → **do not stop at Check 0 or Check 1**; enter automatic first-run bootstrap in `phases/init.md` § First-run bootstrap.
    - `invalid_config` → stop closed, report the redacted reason in owner voice, and do not auto-bootstrap over a broken config.
 

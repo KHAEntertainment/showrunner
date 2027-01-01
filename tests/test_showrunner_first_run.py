@@ -172,7 +172,12 @@ class PreflightProbeTests(unittest.TestCase):
             res_wt, data_wt = _run_probe(wt)
             self.assertEqual(res_wt.returncode, 0, res_wt.stderr)
             self.assertEqual(data_wt["mode"], "app_checkout")
-            self.assertTrue(data_wt.get("git_worktree"))
+            self.assertTrue(data_wt["in_git_repo"])
+            self.assertTrue(data_wt["is_linked_worktree"])
+            self.assertNotIn("git_worktree", data_wt)
+            self.assertTrue(data_app["in_git_repo"])
+            self.assertFalse(data_app["is_linked_worktree"])
+            self.assertNotIn("git_worktree", data_app)
 
             # (c) Folder with project.json whose SCP origin matches repo.github.
             scp_dir = Path(tmp) / "example-app"
@@ -257,6 +262,144 @@ class PreflightProbeTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(res.returncode, 2)
+
+    def test_probe_strips_query_fragment_and_keeps_remote_off_python_argv(self) -> None:
+        marker = "tok-sentinel-987654"
+        cases = [
+            (f"git@host.invalid:o/r.git?token={marker}", "app_checkout", "host.invalid/o/r.git"),
+            (f"git@host.invalid:o/r.git#{marker}", "app_checkout", "host.invalid/o/r.git"),
+            (f"https://user/secret-{marker}@host.invalid/o/r.git?token={marker}", "invalid_config", None),
+            (f"https://bad host.invalid/o/r.git?token={marker}", "invalid_config", None),
+            (f"git@bad host.invalid:o/r.git?token={marker}", "invalid_config", None),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            argv_log = Path(tmp) / "py_argv.log"
+            real_py = subprocess.run(["which", "python3"], capture_output=True, text=True, check=True).stdout.strip()
+            wrapper = bin_dir / "python3"
+            wrapper.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{argv_log}'\nexec '{real_py}' \"$@\"\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+            env_extra = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+
+            for idx, (origin_url, expected_mode, expected_origin) in enumerate(cases):
+                with self.subTest(case=idx, expected_mode=expected_mode):
+                    argv_log.write_text("", encoding="utf-8")
+                    repo = Path(tmp) / f"case-{idx}"
+                    repo.mkdir()
+                    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+                    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", origin_url], check=True)
+                    res, data = _run_probe(repo, env_extra=env_extra)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(data["mode"], expected_mode)
+                    if expected_origin is not None:
+                        self.assertEqual(data.get("origin"), expected_origin)
+                    combined = res.stdout + res.stderr
+                    self.assertNotIn(marker, combined)
+                    self.assertNotIn(f"secret-{marker}", combined)
+                    self.assertNotIn(marker, argv_log.read_text(encoding="utf-8"))
+                    self.assertNotIn("host.invalid", argv_log.read_text(encoding="utf-8"))
+
+    def test_linked_worktree_outside_path_patterns_blocked_by_origin_slug(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main_repo = Path(tmp) / "renamed-unrelated-root"
+            main_repo.mkdir()
+            subprocess.run(["git", "-C", str(main_repo), "init", "-q"], check=True)
+            subprocess.run(
+                ["git", "-C", str(main_repo), "remote", "add", "origin", "https://github.com/example-org/example-app.git"],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(main_repo),
+                    "-c",
+                    "user.name=tester",
+                    "-c",
+                    "user.email=tester@localhost",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "init",
+                ],
+                check=True,
+            )
+            wt = Path(tmp) / "coord-disguised-wt"
+            subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True)
+            _write_project_json(wt, {"repo.path_patterns": ["completely-different-pattern"]})
+            (wt / ".foreman" / "state.md").write_text("# ledger\n", encoding="utf-8")
+
+            res_probe, data_probe = _run_probe(wt)
+            self.assertEqual(res_probe.returncode, 0, res_probe.stderr)
+            self.assertEqual(data_probe["mode"], "app_checkout")
+            self.assertTrue(data_probe["in_git_repo"])
+            self.assertTrue(data_probe["is_linked_worktree"])
+
+            env = dict(os.environ, FOREMAN_HOME=str(wt), FOREMAN_HARNESS="claude")
+            res_full = subprocess.run(
+                ["bash", str(PREFLIGHT)],
+                cwd=wt,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res_full.returncode, 0, res_full.stdout + res_full.stderr)
+            self.assertIn("FAIL 1:", res_full.stdout)
+            self.assertIn("is the app checkout", res_full.stdout)
+
+    def test_probe_exposes_bootstrap_binding_and_rejects_malformed_bootstrap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            res_init = subprocess.run(
+                ["bash", str(INIT_PROJECT), "boot-app", "--root", str(root)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_init.returncode, 0, res_init.stdout + res_init.stderr)
+            coord = root / "boot-app"
+            binding = {
+                "repo": "example-org/boot-app",
+                "coordinator_home": str(coord),
+                "foreman_agent_id": "bot-1234",
+                "bot_title": "Showrunner: boot-app",
+                "bound_at": "2027-01-01T00:00:00Z",
+            }
+            bootstrap_path = coord / ".foreman" / "bootstrap.json"
+            bootstrap_path.write_text(json.dumps(binding, indent=2), encoding="utf-8")
+
+            res_probe, data_probe = _run_probe(coord)
+            self.assertEqual(res_probe.returncode, 0, res_probe.stderr)
+            self.assertEqual(data_probe["mode"], "init_pending")
+            self.assertFalse(data_probe["ledger_present"])
+            self.assertEqual(data_probe["bootstrap_agent_id"], "bot-1234")
+            self.assertEqual(data_probe["bootstrap_repo"], "example-org/boot-app")
+
+            bootstrap_path.write_text("{broken", encoding="utf-8")
+            res_bad, data_bad = _run_probe(coord)
+            self.assertEqual(res_bad.returncode, 0, res_bad.stderr)
+            self.assertEqual(data_bad["mode"], "invalid_config")
+            self.assertIn("bootstrap.json", data_bad["reason"])
+
+    def test_probe_handles_local_filesystem_paths_with_at_sign(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for idx, origin_url in enumerate(("/tmp/team@site/repo", "file:///tmp/team@site/repo")):
+                with self.subTest(origin=origin_url):
+                    repo = Path(tmp) / f"local-{idx}"
+                    repo.mkdir()
+                    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+                    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", origin_url], check=True)
+                    res, data = _run_probe(repo)
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(data["mode"], "app_checkout")
+                    self.assertEqual(data["origin"], origin_url)
 
     def test_default_preflight_keeps_legacy_foreman_home_passing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -451,8 +594,12 @@ class InitProjectScriptTests(unittest.TestCase):
             self.assertNotIn(secret_url, argv_log.read_text(encoding="utf-8"))
 
     def test_memory_url_rejects_credentials_and_malformed_urls_and_rolls_back(self) -> None:
+        marker = "mem-marker-445566"
         bad_urls = [
-            "https://test-user:super-secret-token@memory.example.invalid/bank",
+            f"https://test-user:super-secret-token-{marker}@memory.example.invalid/bank",
+            f"https://memory.example.invalid/bank?api_key={marker}",
+            f"https://memory.example.invalid/bank#{marker}",
+            "https://memory.example.invalid:/bank",
             "https://memory.example.invalid:notaport/bank",
             "ftp://memory.example.invalid/bank",
         ]
@@ -472,7 +619,7 @@ class InitProjectScriptTests(unittest.TestCase):
                     self.assertFalse((root / name).exists(), "partial dir leaked on invalid URL")
                     combined = res.stdout + res.stderr
                     self.assertIn("redacted", combined)
-                    for secret in ("test-user", "super-secret-token", "notaport", bad_url):
+                    for secret in ("test-user", "super-secret-token", marker, "notaport", bad_url):
                         self.assertNotIn(secret, combined)
 
     def test_rejects_invalid_names_and_retired_memory(self) -> None:
@@ -505,11 +652,24 @@ class FirstRunDocContractTests(unittest.TestCase):
         runtime_md = (SHOWRUNNER / "runtime-compatibility.md").read_text(encoding="utf-8")
         install_md = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
 
-        for token in ("--probe", "write nothing to `.dev.json`", "standalone `/dev`", "Showrunner: <name>", "Foreman:"):
+        for token in (
+            "--probe",
+            "Receipt-only Turn-1 readiness check",
+            "defer Check 7 (tracker milestones) until tracker identity is confirmed",
+            "write nothing to `.dev.json`",
+            "standalone `/dev`",
+            "Showrunner: <name>",
+            "Foreman:",
+        ):
             self.assertIn(token, skill_md)
 
         for mode in ("configured", "init_pending", "app_checkout", "uninitialized", "invalid_config"):
             self.assertIn(f"`{mode}`", preflight_md)
+        self.assertIn("Receipt-only Turn-1 readiness check", preflight_md)
+        self.assertIn("defer Check 7 until tracker identity is confirmed", preflight_md)
+        self.assertIn("in_git_repo", preflight_md)
+        self.assertIn("is_linked_worktree", preflight_md)
+        self.assertIn("bootstrap_agent_id", preflight_md)
         self.assertIn("Showrunner:", preflight_md)
         self.assertIn("Foreman:", preflight_md)
         self.assertIn("without forced rename", preflight_md)
@@ -517,12 +677,17 @@ class FirstRunDocContractTests(unittest.TestCase):
         for token in (
             "~/showrunner/<name>",
             "~/foreman/<name>",
+            ".foreman/bootstrap.json",
+            "bootstrap_agent_id",
+            "A verified memory boundary is required before manual opening too",
+            "Active-bot reconciliation",
             "traycer_list_agents(detail=\"full\")",
             "traycer_request_input",
             "traycer_create_bot",
             "traycer_configure_agent",
             'routing: "hold"',
-            "0 turns",
+            "idle status, and 0 turns",
+            "Defer Check 7 (tracker milestones) until tracker identity is confirmed",
             "traycer_reply",
             'reading: "must_read"',
             "~/.traycer",
@@ -538,6 +703,9 @@ class FirstRunDocContractTests(unittest.TestCase):
 
         for token in (
             "Non-Traycer decline is stateless",
+            "verified memory boundary is required before manual opening too",
+            "unexpectedly active or has `>0` turns before briefing",
+            ".foreman/bootstrap.json",
             "traycer_create_bot",
             'routing: "hold"',
             "~/.traycer",
@@ -546,6 +714,17 @@ class FirstRunDocContractTests(unittest.TestCase):
             "zero bot leak",
         ):
             self.assertIn(token, runtime_md, f"runtime-compatibility.md missing token: {token}")
+
+        status_md = (SHOWRUNNER / "phases" / "status.md").read_text(encoding="utf-8")
+        self.assertIn('"Showrunner status"', status_md)
+        self.assertIn('"Foreman status"', status_md)
+        self.assertIn("first authorized `status`", status_md)
+
+        install_skill_md = (SHOWRUNNER / "INSTALL.md").read_text(encoding="utf-8")
+        self.assertIn("~/showrunner/<name>", install_skill_md)
+        self.assertIn("~/foreman/<name>", install_skill_md)
+        self.assertIn("Showrunner: <name>", install_skill_md)
+        self.assertIn("Foreman: <name>", install_skill_md)
 
         self.assertIn("~/showrunner/<name>", install_md)
         self.assertIn("~/foreman/<name>", install_md)

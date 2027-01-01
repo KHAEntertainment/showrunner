@@ -21,6 +21,7 @@ SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 FOREMAN_HOME="$(cd "${FOREMAN_HOME:-$PWD}" 2>/dev/null && pwd -P || printf '%s' "${FOREMAN_HOME:-$PWD}")"
 PROJECT_FILE="$FOREMAN_HOME/.foreman/project.json"
 LEDGER_FILE="$FOREMAN_HOME/.foreman/state.md"
+BOOTSTRAP_FILE="$FOREMAN_HOME/.foreman/bootstrap.json"
 HARNESS="${FOREMAN_HARNESS:-claude}"
 MAIN_MEM_DIR="$HOME/.claude-mem"
 fail=0
@@ -34,36 +35,77 @@ sess()  { printf 'SESSION %s: %s\n' "$1" "$2"; }
 field() { FOREMAN_PROJECT_FILE="$PROJECT_FILE" bash "$SKILL_DIR/scripts/project.sh" "$1" 2>/dev/null; }
 
 # Read raw git remote URL from stdin and print redacted host[:port]/path (no userinfo/query/fragment).
+# Preserves local filesystem paths (/, ./, ../) and credential-free file:// URLs safely.
 # Exits non-zero on empty or malformed URLs without echoing the input.
 redact_origin() {
   python3 -I -c '
-import sys
+import re, sys
 from urllib.parse import urlsplit
 try:
     raw = sys.stdin.read().strip()
     if not raw:
         sys.exit(1)
-    if "://" in raw:
+    if raw.startswith(("/", "./", "../")):
+        if any(ord(c) < 32 or ord(c) == 127 for c in raw):
+            sys.exit(1)
+        print(raw.split("?", 1)[0].split("#", 1)[0])
+        sys.exit(0)
+    if raw.lower().startswith("file://"):
+        if any(ord(c) < 32 or ord(c) == 127 for c in raw):
+            sys.exit(1)
         p = urlsplit(raw)
+        if p.username is not None or p.password is not None or "@" in p.netloc:
+            sys.exit(1)
+        if p.netloc.lower() not in ("", "localhost"):
+            sys.exit(1)
+        if p.query or p.fragment or "?" in raw or "#" in raw:
+            sys.exit(1)
+        if not p.path:
+            sys.exit(1)
+        print(f"file://{p.path}")
+        sys.exit(0)
+    if "://" in raw:
+        if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in raw):
+            sys.exit(1)
+        p = urlsplit(raw)
+        if p.scheme.lower() not in ("http", "https", "ssh", "git", "git+http", "git+https", "git+ssh"):
+            sys.exit(1)
+        if "\\" in p.netloc or p.netloc.count("@") > 1:
+            sys.exit(1)
+        host_part = p.netloc.split("@", 1)[1] if "@" in p.netloc else p.netloc
+        if host_part.endswith(":"):
+            sys.exit(1)
         host = p.hostname
         port = p.port
-        if not host:
+        if not host or any(c.isspace() for c in host) or not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]+", host):
             sys.exit(1)
-        netloc = f"{host}:{port}" if port is not None else host
+        if "@" in p.path:
+            sys.exit(1)
+        if not p.path or p.path == "/":
+            sys.exit(1)
+        fmt_host = f"[{host}]" if ":" in host else host
+        netloc = f"{fmt_host}:{port}" if port is not None else fmt_host
         print(f"{netloc}{p.path}")
     elif ":" in raw.split("/", 1)[0]:
-        rest = raw.split("@", 1)[1] if "@" in raw.split(":", 1)[0] else raw
-        if "@" in rest:
+        if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in raw):
             sys.exit(1)
-        host, path = rest.split(":", 1)
-        path = path.lstrip("/")
-        if not host or not path:
+        lhs, path = raw.split(":", 1)
+        if "\\" in lhs or lhs.count("@") > 1:
+            sys.exit(1)
+        host = lhs.split("@", 1)[1] if "@" in lhs else lhs
+        path = path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
+        if not host or not path or "@" in path or "/" in host:
+            sys.exit(1)
+        if not re.fullmatch(r"[A-Za-z0-9.\-\[\]]+", host):
             sys.exit(1)
         print(f"{host}/{path}")
     else:
-        if "@" in raw:
+        if any(ord(c) < 32 or ord(c) == 127 for c in raw):
             sys.exit(1)
-        print(raw.split("?", 1)[0].split("#", 1)[0])
+        cleaned = raw.split("?", 1)[0].split("#", 1)[0]
+        if "@" in cleaned:
+            sys.exit(1)
+        print(cleaned)
 except Exception:
     sys.exit(1)
 '
@@ -72,11 +114,18 @@ except Exception:
 if [ "$PROBE" -eq 1 ]; then
   here="$(pwd -P)"
   common="$(git -C "$here" rev-parse --git-common-dir 2>/dev/null || true)"
+  git_dir="$(git -C "$here" rev-parse --git-dir 2>/dev/null || true)"
   abs_common=""
+  abs_git_dir=""
   own_git=""
   in_own_git=0
+  is_linked_worktree=0
   if [ -n "$common" ]; then
     abs_common="$(cd "$here" && cd "$common" 2>/dev/null && pwd -P || printf '%s' "$common")"
+    if [ -n "$git_dir" ]; then
+      abs_git_dir="$(cd "$here" && cd "$git_dir" 2>/dev/null && pwd -P || printf '%s' "$git_dir")"
+      [ "$abs_common" != "$abs_git_dir" ] && is_linked_worktree=1
+    fi
     own_git="$(cd "$FOREMAN_HOME" 2>/dev/null && pwd -P || printf '%s' "$FOREMAN_HOME")/.git"
     [ "$abs_common" = "$own_git" ] && in_own_git=1
   fi
@@ -96,32 +145,39 @@ if [ "$PROBE" -eq 1 ]; then
   [ -f "$PROJECT_FILE" ] && proj_present=1
   ledger_present=0
   [ -f "$LEDGER_FILE" ] && ledger_present=1
+  bootstrap_present=0
+  [ -f "$BOOTSTRAP_FILE" ] && bootstrap_present=1
   foreman_dir_present=0
   [ -d "$FOREMAN_HOME/.foreman" ] && foreman_dir_present=1
 
-  python3 -I - "$PROJECT_FILE" "$label" "$here" "$FOREMAN_HOME" "$proj_present" "$ledger_present" "$foreman_dir_present" "$common" "$abs_common" "$in_own_git" "$origin_status" "$safe_origin" <<'PY'
+  printf '%s' "$safe_origin" | python3 -I -c '
 import json, sys
 
 (
     project_file,
+    bootstrap_file,
     label,
     here,
     foreman_home,
     proj_present_s,
     ledger_present_s,
+    bootstrap_present_s,
     foreman_dir_s,
     common,
     abs_common,
     in_own_git_s,
+    is_linked_wt_s,
     origin_status,
-    safe_origin,
-) = sys.argv[1:13]
+) = sys.argv[1:15]
+safe_origin = sys.stdin.read()
 
 proj_present = proj_present_s == "1"
 ledger_present = ledger_present_s == "1"
+bootstrap_present = bootstrap_present_s == "1"
 foreman_dir = foreman_dir_s == "1"
 in_own_git = in_own_git_s == "1"
-has_git = bool(common)
+is_linked_wt = is_linked_wt_s == "1"
+in_git_repo = bool(common)
 
 out = {
     "mode": "",
@@ -130,6 +186,8 @@ out = {
     "project_file_present": proj_present,
     "ledger_present": ledger_present,
     "has_legacy_foreman_dir": foreman_dir,
+    "in_git_repo": in_git_repo,
+    "is_linked_worktree": is_linked_wt,
 }
 if origin_status == "ok" and safe_origin:
     out["origin"] = safe_origin
@@ -150,20 +208,37 @@ def origin_matches_slug(origin_text, slug):
     lo_slug = slug.lower()
     return lo_origin == lo_slug or lo_origin.endswith("/" + lo_slug)
 
+if bootstrap_present:
+    try:
+        with open(bootstrap_file, encoding="utf-8") as bf:
+            bdata = json.load(bf)
+    except Exception as e:
+        out["mode"] = "invalid_config"
+        out["reason"] = f"bootstrap.json is not valid JSON: {type(e).__name__}"
+        emit()
+    if not isinstance(bdata, dict):
+        out["mode"] = "invalid_config"
+        out["reason"] = "bootstrap.json root must be an object"
+        emit()
+    bid = bdata.get("foreman_agent_id")
+    brepo = bdata.get("repo")
+    if isinstance(bid, str) and bid:
+        out["bootstrap_agent_id"] = bid
+    if isinstance(brepo, str) and brepo:
+        out["bootstrap_repo"] = brepo
+
 if not proj_present:
     if origin_status == "invalid":
         out["mode"] = "invalid_config"
         out["reason"] = "could not safely parse non-empty origin remote URL (redacted)"
         emit()
-    if has_git and (origin_status == "ok" or not in_own_git):
+    if in_git_repo and (origin_status == "ok" or not in_own_git):
         out["mode"] = "app_checkout"
         out["reason"] = "git repository checkout without .foreman/project.json"
-        if not in_own_git:
-            out["git_worktree"] = True
         emit()
     out["mode"] = "uninitialized"
     out["reason"] = "no .foreman/project.json in this folder"
-    if has_git:
+    if in_git_repo:
         out["has_own_git"] = True
     emit()
 
@@ -209,14 +284,14 @@ if origin_status == "invalid":
     emit()
 
 slug = get("repo.github")
-if has_git:
-    if in_own_git:
-        if origin_status == "ok" and isinstance(slug, str) and slug and not has_todo(slug):
-            if origin_matches_slug(safe_origin, slug):
-                out["mode"] = "app_checkout"
-                out["reason"] = f"folder origin ({safe_origin}) matches repo.github ({slug})"
-                emit()
-    else:
+if in_git_repo:
+    # Always check origin slug independently of own-.git vs linked-worktree or repo.path_patterns.
+    if origin_status == "ok" and isinstance(slug, str) and slug and not has_todo(slug):
+        if origin_matches_slug(safe_origin, slug):
+            out["mode"] = "app_checkout"
+            out["reason"] = f"folder origin ({safe_origin}) matches repo.github ({slug})"
+            emit()
+    if not in_own_git:
         pats = get("repo.path_patterns")
         if isinstance(pats, list):
             for pat in pats:
@@ -264,7 +339,7 @@ if not ledger_present:
 out["mode"] = "configured"
 out["reason"] = f"project.json and ledger complete for {label!r}"
 emit()
-PY
+' "$PROJECT_FILE" "$BOOTSTRAP_FILE" "$label" "$here" "$FOREMAN_HOME" "$proj_present" "$ledger_present" "$bootstrap_present" "$foreman_dir_present" "$common" "$abs_common" "$in_own_git" "$is_linked_worktree" "$origin_status"
   exit $?
 fi
 
@@ -319,21 +394,14 @@ else
   abs="$(cd "$PWD" && cd "$common" 2>/dev/null && pwd -P || printf '%s' "$common")"
   own="$(cd "$FOREMAN_HOME" 2>/dev/null && pwd -P)/.git"
   hit=""
-  # 0.3.6: the foreman folder's own repo passes first; a folder named after the app would otherwise match its own pattern
-  if [ "$abs" = "$own" ]; then
-    # 0.3.7: an own repo that is really the app checkout (its origin is repo.github) must still fail.
-    # Compared lowercased, without a trailing slash or .git (GitHub slugs are case-insensitive).
-    # Known gap: an app checkout whose origin remote was removed passes here; path patterns do not see it either.
-    origin="$(git -C "$FOREMAN_HOME" remote get-url origin 2>/dev/null || true)"
-    slug="$(field repo.github)"
-    if [ -z "$origin" ]; then
-      if [ -z "$slug" ]; then
-        warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: none)"
-      else
-        pass 1 "git common dir is $abs (own repo, no origin remote)"
-      fi
-    elif ! safe_origin="$(printf '%s' "$origin" | redact_origin)" || [ -z "$safe_origin" ]; then
+  origin_failed=0
+  # Check origin slug against repo.github independently of own-.git vs linked-worktree or repo.path_patterns.
+  origin="$(git -C "$PWD" remote get-url origin 2>/dev/null || true)"
+  slug="$(field repo.github)"
+  if [ -n "$origin" ]; then
+    if ! safe_origin="$(printf '%s' "$origin" | redact_origin)" || [ -z "$safe_origin" ]; then
       failc 1 "could not safely parse non-empty origin remote URL (redacted)"
+      origin_failed=1
     else
       lo_origin="$(printf '%s' "$safe_origin" | tr '[:upper:]' '[:lower:]' | sed -e 's:/*$::' -e 's:\.git$::')"
       lo_slug="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
@@ -341,18 +409,33 @@ else
         warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: $safe_origin)"
       elif case "$lo_origin" in "$lo_slug"|*"/$lo_slug") true ;; *) false ;; esac; then
         failc 1 "the foreman folder is the app checkout (origin $safe_origin is $slug)"
-      else
-        pass 1 "git common dir is $abs (own repo)"
+        origin_failed=1
       fi
     fi
-    abs=""
+  elif [ "$abs" = "$own" ] && [ -z "$slug" ]; then
+    warnc 1 "repo.github could not be read by scripts/project.sh although check 0 passed; the app-checkout guard did not run (origin: none)"
   fi
-  while IFS= read -r pat; do
-    [ -n "$pat" ] && [ -n "$abs" ] && case "$abs" in *"$pat"*) hit="$pat" ;; esac
-  done <<EOF
+
+  if [ "$origin_failed" -eq 1 ]; then
+    :
+  elif [ "$abs" = "$own" ]; then
+    if [ -z "$origin" ]; then
+      [ -n "$slug" ] && pass 1 "git common dir is $abs (own repo, no origin remote)"
+    else
+      [ -n "$slug" ] && pass 1 "git common dir is $abs (own repo)"
+    fi
+  else
+    while IFS= read -r pat; do
+      [ -n "$pat" ] && case "$abs" in *"$pat"*) hit="$pat" ;; esac
+    done <<EOF
 $(field repo.path_patterns)
 EOF
-  if [ -z "$abs" ]; then :; elif [ -n "$hit" ]; then failc 1 "git common dir resolves into the app repo ($hit): $abs"; else pass 1 "git common dir is $abs (not the app repo)"; fi
+    if [ -n "$hit" ]; then
+      failc 1 "git common dir resolves into the app repo ($hit): $abs"
+    else
+      pass 1 "git common dir is $abs (not the app repo)"
+    fi
+  fi
 fi
 
 # 2. Running in the foreman folder

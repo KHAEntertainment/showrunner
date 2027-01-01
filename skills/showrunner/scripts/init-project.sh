@@ -96,24 +96,33 @@ CREATED_DIR=1
 mkdir -- "$DIR/.foreman"
 
 printf '%s' "$MEMORY_URL" | python3 -I -c '
-import json, sys
+import json, re, sys
 from urllib.parse import urlsplit
 
 path, name, memory, orch_harness, orch_model, orch_workflow = sys.argv[1:7]
 memory_url = sys.stdin.read().strip()
 
 if memory == "hindsight":
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in memory_url) or "\\" in memory_url:
+        print("invalid memory URL (redacted)", file=sys.stderr)
+        sys.exit(1)
+    if "?" in memory_url or "#" in memory_url:
+        print("memory URL must not contain query or fragment (redacted)", file=sys.stderr)
+        sys.exit(1)
     try:
         p = urlsplit(memory_url)
         _ = p.port
     except Exception:
         print("invalid memory URL (redacted)", file=sys.stderr)
         sys.exit(1)
-    if p.scheme not in ("http", "https") or not p.hostname or any(c.isspace() for c in memory_url):
+    if p.query or p.fragment or p.scheme.lower() not in ("http", "https") or not p.hostname:
         print("invalid memory URL (redacted)", file=sys.stderr)
         sys.exit(1)
-    if p.username is not None or p.password is not None or "@" in p.netloc:
+    if p.username is not None or p.password is not None or "@" in p.netloc or "@" in p.path:
         print("memory URL must not embed credentials (redacted)", file=sys.stderr)
+        sys.exit(1)
+    if p.netloc.endswith(":") or not re.fullmatch(r"[A-Za-z0-9.\-\[\]:]+", p.hostname):
+        print("invalid memory URL (redacted)", file=sys.stderr)
         sys.exit(1)
 
 d = {

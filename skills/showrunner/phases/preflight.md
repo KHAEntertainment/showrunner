@@ -5,19 +5,20 @@ Runs at the start of every Showrunner session, after every compaction, and after
 ## Entry-context detection (before full preflight)
 
 1. **Non-Traycer / standalone session:** if `traycer_get_self` or Traycer bot/agent tools are unavailable, decline cleanly in owner voice (multi-orchestrator Showrunner requires Traycer; use standalone `/dev`), **write nothing to `.dev.json`**, leave standalone `/dev` operational, and stop.
-2. **Read-only probe:** run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --probe`. It performs zero writes, redacts remote URL credentials via stdin, and exits `0` with JSON `{mode, reason, ...}`:
+2. **Read-only probe:** run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --probe`. It performs zero writes, redacts remote URL credentials via stdin (never on `argv`), reports `in_git_repo`, `is_linked_worktree`, and (when `.foreman/bootstrap.json` exists) `bootstrap_agent_id` / `bootstrap_repo`, and exits `0` with JSON `{mode, reason, ...}`:
 
-| `mode` | Meaning | Next action |
+| Path / `mode` | Meaning | Next action |
 |---|---|---|
-| `configured` | Valid complete `.foreman/project.json`, not an app checkout, `.foreman/state.md` present | Run full preflight below, then requested phase (`status` by default) |
-| `init_pending` | Valid `.foreman/project.json` matching folder and not an app checkout, but `TODO` fields or `.foreman/state.md` missing | Run full preflight allowing checks 0 and 8 only, then `phases/init.md` § Existing coordinator home |
-| `app_checkout` | Git checkout/worktree without `.foreman/project.json`, or config whose `origin` / git common dir matches `repo.github` / `repo.path_patterns` | Do **not** exit at Check 0/1; enter `phases/init.md` § First-run bootstrap |
+| Receipt-only Turn-1 readiness check | Bootstrap startup brief inside a newly created `Showrunner: <name>` bot | Run **only** independent safety checks (`cwd == FOREMAN_HOME`, active workspaces allowing `~/.traycer` co-mount on Antigravity, loaded skill path, exposed memory boundary, not inside app repo). Skip Check 0 `TODO` failure, Check 7 tracker lookup, and Check 8 missing ledger. Post the short setup-only readiness check and stop |
+| `configured` | Valid complete `.foreman/project.json`, not an app checkout, `.foreman/state.md` present | Run full preflight (`preflight.sh` + Check 7 + Check 10), then requested phase (`status` by default) |
+| `init_pending` | Valid `.foreman/project.json` matching folder and not an app checkout, but `TODO` fields or `.foreman/state.md` missing | Run independent safety checks (not app repo, expected folder, memory boundary), route directly to `phases/init.md` § Existing coordinator home, **defer Check 7 until tracker identity is confirmed**, then run full preflight (`preflight.sh` + Check 7) before creating `.foreman/state.md` |
+| `app_checkout` | Git checkout/worktree without `.foreman/project.json`, or config whose `origin` matches `repo.github` (checked independently of own `.git` vs linked worktree or `repo.path_patterns`) / git common dir matches `repo.path_patterns` | Do **not** exit at Check 0/1; enter `phases/init.md` § First-run bootstrap |
 | `uninitialized` | No `.foreman/project.json` and not an app checkout | Do **not** exit at Check 0; enter `phases/init.md` § First-run bootstrap |
-| `invalid_config` | Malformed JSON, folder-name mismatch, invalid `tracker.kind`/`memory.system`, malformed `origin` URL (redacted), or `cwd != FOREMAN_HOME` | Stop closed and report the redacted reason; never auto-bootstrap over a broken config |
+| `invalid_config` | Malformed JSON (`project.json` or `bootstrap.json`), folder-name mismatch, invalid `tracker.kind`/`memory.system`, malformed `origin` URL (redacted), or `cwd != FOREMAN_HOME` | Stop closed and report the redacted reason; never auto-bootstrap over a broken config |
 
-## Full preflight (configured or `init_pending` coordinator home)
+## Full preflight (configured coordinator home, and final validation of `init_pending`)
 
-Order: `traycer_get_self` first (check 6), because its harness goes into the script. Then `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh"` from `$FOREMAN_HOME`; it prints one PASS / WARN / INFO / FAIL line per check and exits non-zero on any FAIL (default invocation stays strictly backward compatible with existing `.foreman/` coordinator homes). Then check 7, then check 10 (session title; skipped if anything failed).
+Order: `traycer_get_self` first (check 6), because its harness goes into the script. Then `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh"` from `$FOREMAN_HOME`; it prints one PASS / WARN / INFO / FAIL line per check and exits non-zero on any FAIL (default invocation stays strictly backward compatible with existing `.foreman/` coordinator homes). Then check 7 (deferred during `init_pending` until tracker identity is confirmed, and skipped in receipt-only Turn-1 readiness checks), then check 10 (session title; skipped if anything failed).
 
 | # | Check | How | Pass condition | Blocks |
 |---|---|---|---|---|

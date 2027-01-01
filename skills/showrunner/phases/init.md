@@ -3,7 +3,7 @@
 Two entry modes share this phase (routed by `bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --probe`):
 
 - **First-run bootstrap** (`app_checkout` or `uninitialized`): invoked directly from a project checkout or uninitialized folder under Traycer 2.0. Setup confirms configuration, verifies pre-turn isolation, creates the separate coordinator home, launches and rebinds one `Showrunner: <name>` bot before turn 1, replies with a clickable link, and delivers a short setup-only readiness check.
-- **Existing coordinator home** (`init_pending`, or manual fallback after pre-turn isolation cannot be verified): runs inside an already-created coordinator folder. Preflight is expected to fail check 0 (`TODO` fields) and check 8 (no ledger) until this phase finishes; those two failures are the only ones `init` may proceed past.
+- **Existing coordinator home** (`init_pending`, or manual fallback after pre-turn host-rebind proof is absent): runs inside an already-created coordinator folder. Independent safety checks run first (not app repo, expected folder, verified memory boundary); Check 0 (`TODO` fields), Check 7 (tracker milestones — deferred until tracker identity is confirmed), and Check 8 (missing ledger) are resolved before full preflight passes and `.foreman/state.md` is created.
 
 ## First-run bootstrap (from an app checkout or uninitialized folder)
 
@@ -11,14 +11,14 @@ Two entry modes share this phase (routed by `bash "${CLAUDE_SKILL_DIR}/scripts/p
 2. **Candidate identity & idempotent discovery (read-only).**
    - Resolve candidate project slug (`name`), repo (`owner/repo`), default branch, and Traycer task (`epic_id`).
    - Resolve the configurable coordinator home root: `${SHOWRUNNER_ROOT:-$HOME/showrunner}` (never hardcode a user home directory path).
-   - Check **both** `<default-root>/<name>` (`~/showrunner/<name>`) AND legacy `~/foreman/<name>` (plus any owner-specified root or `$FOREMAN_HOME`), inspecting any `.foreman/project.json`, `.foreman/state.md`, and recorded `foreman_agent_id`.
+   - Check **both** `<default-root>/<name>` (`~/showrunner/<name>`) AND legacy `~/foreman/<name>` (plus any owner-specified root or `$FOREMAN_HOME`), inspecting any `.foreman/project.json`, `.foreman/bootstrap.json` (verified pre-ledger binding record from first-run bootstrap), `.foreman/state.md`, and recorded `foreman_agent_id` (plus `bootstrap_agent_id` / `bootstrap_repo` reported by `preflight.sh --probe`).
    - Cross-check `traycer_list_agents(detail="full")`:
-     - **One verified matching home + live/idle coordinator bot** (`Showrunner: <name>` or legacy `Foreman: <name>`): link idempotently by replying in the original project chat (`traycer_reply`, `reading: "must_read"`) with the existing coordinator's title and clickable Traycer link, leaving the project chat intact. Create **zero** duplicate bots and do **not** advance `foreman_epoch`.
-     - **Multiple candidate homes, mismatched `repo.github`, missing/ambiguous `foreman_agent_id`, or uncertain ownership:** stop closed and ask the owner with `traycer_request_input` (`<=4` fields). Never guess or spawn a second writer.
+     - **One verified matching home + live/idle coordinator bot** (`Showrunner: <name>` or legacy `Foreman: <name>`, matched via `.foreman/bootstrap.json` before full `init` OR `.foreman/state.md` once initialized, with matching `repo` and `foreman_agent_id`): link idempotently by replying in the original project chat (`traycer_reply`, `reading: "must_read"`) with the existing coordinator's title and clickable Traycer link, leaving the project chat intact. Create **zero** duplicate bots and do **not** advance `foreman_epoch`.
+     - **Multiple candidate homes, mismatched `repo` / `repo.github`, missing/ambiguous `foreman_agent_id`, or uncertain ownership:** stop closed and ask the owner with `traycer_request_input` (`<=4` fields). Never guess or spawn a second writer.
 3. **Pre-turn isolation gate (before creating folders or bots).** Follow `runtime-compatibility.md` § Read-only route evidence and § First-run coordinator bootstrap:
    - Confirm the target host supports creating an idle bot (`traycer_create_bot`) and rebinding its workspace (`traycer_configure_agent` with `routing: "hold"`) before any native client process, hooks, or MCP bind.
-   - Verify effective memory routing for the target coordinator home (`memory.system: "none"` by default unless an approved scoped profile is explicitly selected; never guess a bank or mutate global memory config).
-   - If any guarantee cannot be verified, **stop closed with zero bot leak**, state the exact missing guarantee in owner voice, and give the one-step manual launch fallback:
+   - Verify effective memory routing for the target coordinator home (`memory.system: "none"` by default unless an approved scoped profile is explicitly selected; never guess a bank or mutate global memory config). **A verified memory boundary is required before manual opening too:** if memory isolation itself is unknown or unverifiable, stop closed with zero bot leak and do **not** recommend opening a coordinator chat manually until the memory route is verified.
+   - If memory isolation **is** verified but automated pre-turn host rebind proof is absent, **stop closed with zero bot leak**, state the exact missing guarantee in owner voice, and give the one-step manual launch fallback:
      `bash "${CLAUDE_SKILL_DIR}/scripts/init-project.sh" <name> --root <root>` followed by opening a new Traycer chat with that folder as its only workspace and running `/dev:showrunner init`.
 4. **Setup confirmation card (`traycer_request_input`, `<=4` fields per card).**
    - Present the proposed coordinator home path, project/tracker identity, orchestrator seat and workflow (from the active selection guide or explicit owner choice — never hardcoded `claude`/`opus`), and `memory.system` (`none` by default).
@@ -26,19 +26,21 @@ Two entry modes share this phase (routed by `bash "${CLAUDE_SKILL_DIR}/scripts/p
 5. **Create the coordinator home.** Run:
    `bash "${CLAUDE_SKILL_DIR}/scripts/init-project.sh" <name> --root <root> --memory <none|hindsight|other> --orchestrator-harness <harness> --orchestrator-model <model> --orchestrator-workflow <workflow>`
    (For `hindsight`, pass the URL via `--memory-url-stdin` or `FOREMAN_MEMORY_URL`; never pass URLs or credentials on `argv`.) The script preserves `.foreman/` directory compatibility during `#243`'s alias window, uses `git -c commit.gpgsign=false` so initial commits succeed on GPG-signing hosts, and removes any partially created directory on failure.
-6. **Create, rebind, verify, then brief one coordinator bot.**
+6. **Create, rebind, verify, record bootstrap binding, then brief one coordinator bot.**
    - Call `traycer_create_bot` **once** with title `Showrunner: <name>` and a bounded description.
    - Read `traycer_list_agents(detail="full")` and verify **idle status and 0 turns**.
    - Call `traycer_configure_agent` **once** with `routing: "hold"`, sole project workspace set to the created coordinator home, and all explicit `harnessId`, `model`, `profile`, `reasoningEffort`, `permissionMode`, and current `serviceTier` / `fastMode` settings preserved as applicable.
-   - Re-read `traycer_list_agents(detail="full")` and confirm exact workspace, bot kind, task, host, seat, and `routing: "hold"` **before** sending the startup brief. Any mismatch blocks briefing immediately (zero active coordinator writer leak).
+   - Re-read `traycer_list_agents(detail="full")` and confirm exact workspace, bot kind, task, host, seat, `routing: "hold"`, **idle status, and 0 turns** **before** sending the startup brief. Any mismatch blocks briefing immediately (zero active coordinator writer leak).
+   - **Active-bot reconciliation:** if the newly created bot is unexpectedly active or has `>0` turns before briefing (on either roster read), **stop closed, do NOT send the startup brief, and report the active bot ID and observed state to the owner** for reconciliation.
+   - Persist `.foreman/bootstrap.json` in the coordinator home (with `repo`, `coordinator_home`, `foreman_agent_id`, `bot_title`, `bound_at`) and commit it locally (`git -c commit.gpgsign=false`) **without creating `.foreman/state.md` prematurely**, so an immediate retry links to this verified bot before full `init` runs.
    - Send the setup receipt and Turn-1 readiness brief to the new coordinator bot.
 7. **Reply in the original project chat.** Call `traycer_reply` (`reading: "must_read"`) with the new coordinator bot's title (`Showrunner: <name>`) and clickable Traycer chat link, leaving the project chat intact.
 
-### Coordinator Turn-1 verification & short readiness check
+### Coordinator Turn-1 verification & short readiness check (receipt-only path)
 
-Inside the newly created `Showrunner: <name>` coordinator bot, on turn 1:
+Inside the newly created `Showrunner: <name>` coordinator bot, on turn 1 (explicitly scoped to the bootstrap startup brief; respects `SKILL.md` so agent messages never start normal coordinator workflow):
 
-1. **Boundary verification:** compare actual `pwd -P`, active workspaces (allowing Traycer's `~/.traycer` host-support co-mount on Antigravity), loaded skill path, and exposed memory state against the setup receipt. Any mismatch blocks immediately with **zero writes** and reports the mismatch via `traycer_reply` (`reading: "must_read"`).
+1. **Receipt-only boundary verification:** run **only** independent safety checks — compare actual `pwd -P`, active workspaces (allowing Traycer's `~/.traycer` host-support co-mount on Antigravity), loaded skill path, exposed memory state, and not-inside-app-repo against the setup receipt. **Skip** Check 0 `TODO` failure, Check 7 tracker lookup, and Check 8 missing ledger. Any mismatch blocks immediately with **zero writes** and reports the mismatch via `traycer_reply` (`reading: "must_read"`).
 2. **Short setup-only readiness check:** deliver **one** concise message (`traycer_reply`, `reading: "must_read"`) from setup facts only:
    - Project name
    - Any setup blocker (or `none`)
@@ -48,7 +50,7 @@ Inside the newly created `Showrunner: <name>` coordinator bot, on turn 1:
 
 ## Existing coordinator home (`init_pending` or manual fallback)
 
-1. **Identity.** `traycer_get_self` (id, harness). Read `.foreman/project.json` and `PROJECT_CONFIG.md`.
+1. **Identity & safety checks.** `traycer_get_self` (id, harness). Confirm independent safety checks pass (not inside app repo, expected folder, verified memory boundary). Read `.foreman/project.json` and `PROJECT_CONFIG.md`. **Defer Check 7 (tracker milestones) until tracker identity is confirmed in step 2.**
 2. **Confirm the six groups below.** Use `owner-voice.md` and the request lifecycle in `runtime-compatibility.md`. Record confirmed values once. Skip questions already explicitly settled by the owner.
    1. The app repo (`owner/repo`), its default branch, and the folder names its checkouts and worktrees use on this machine.
    2. The tracker: Linear (project id) or GitHub (repo); the milestone names in order; the launch label, if any. Delete the skeleton's field for the tracker not chosen (`tracker.repo` for Linear, `tracker.project_id` for GitHub).
