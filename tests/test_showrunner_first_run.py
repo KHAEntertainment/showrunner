@@ -43,22 +43,9 @@ def _snapshot_tree(root: Path) -> list[tuple[str, bytes]]:
     return entries
 
 
-_INHERITED_GIT_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-)
-
-
 def _clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
-    for var in _INHERITED_GIT_VARS:
+    for var in [k for k in env if k.startswith("GIT_")]:
         env.pop(var, None)
     env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     env["GIT_CONFIG_SYSTEM"] = "/dev/null"
@@ -691,7 +678,7 @@ class PreflightProbeTests(unittest.TestCase):
             self.assertEqual(data["mode"], "invalid_config")
             self.assertNotIn(marker, res.stdout + res.stderr)
 
-            # 8. Check 3 exclusion hint scopes to exact folder when parent is not showrunner/foreman.
+            # 8. Check 3 exclusion hint scopes to exact folder (no /**) when parent is not showrunner/foreman.
             hint_home = Path(tmp) / "showrunner-root" / "hint-app"
             _write_project_json(hint_home)
             (hint_home / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
@@ -700,7 +687,8 @@ class PreflightProbeTests(unittest.TestCase):
                 ["bash", str(PREFLIGHT)], cwd=hint_home, env=env_hint, capture_output=True, text=True, check=False,
             )
             self.assertEqual(res_h.returncode, 0, res_h.stdout + res_h.stderr)
-            self.assertIn("showrunner-root/hint-app/**", res_h.stdout)
+            self.assertIn("showrunner-root/hint-app to CLAUDE_MEM_EXCLUDED_PROJECTS", res_h.stdout)
+            self.assertNotIn("showrunner-root/hint-app/**", res_h.stdout)
             self.assertNotIn("add ~/foreman/**", res_h.stdout)
 
     def test_batch5_regressions(self) -> None:
@@ -715,12 +703,17 @@ class PreflightProbeTests(unittest.TestCase):
             self.assertEqual(list(empty.iterdir()), [])
 
             # 2. Polluted caller GIT_DIR sentinel never leaks into _clean_env / _git / init-project.sh.
-            sentinel_git = Path(tmp) / "sentinel-repo"
-            sentinel_git.mkdir()
+            caller_repo = Path(tmp) / "caller-sentinel"
+            caller_repo.mkdir()
+            _git("-C", str(caller_repo), "init", "-q")
+            before_caller = _snapshot_tree(caller_repo)
+            distinct_target = Path(tmp) / "distinct-target"
+            distinct_target.mkdir()
             orig_git_dir = os.environ.get("GIT_DIR")
-            os.environ["GIT_DIR"] = str(sentinel_git / ".git")
+            os.environ["GIT_DIR"] = str(caller_repo / ".git")
             try:
-                _git("-C", str(sentinel_git), "init", "-q")
+                _git("-C", str(distinct_target), "init", "-q")
+                self.assertTrue((distinct_target / ".git").is_dir())
                 res_s = subprocess.run(
                     ["bash", str(INIT_PROJECT), "iso-app", "--root", str(Path(tmp) / "iso-root")],
                     env=_clean_env(),
@@ -736,6 +729,7 @@ class PreflightProbeTests(unittest.TestCase):
                     os.environ.pop("GIT_DIR", None)
                 else:
                     os.environ["GIT_DIR"] = orig_git_dir
+            self.assertEqual(_snapshot_tree(caller_repo), before_caller, "caller repo mutated!")
 
             # 3. Multi-URL remote (fork URL first + app URL second) -> app_checkout / FAIL 1.
             multi = Path(tmp) / "example-app"
@@ -852,8 +846,104 @@ class PreflightProbeTests(unittest.TestCase):
                 ["bash", str(PREFLIGHT)], cwd=home_app, env=env_fh, capture_output=True, text=True, check=False,
             )
             self.assertEqual(res_fh.returncode, 0, res_fh.stdout + res_fh.stderr)
-            self.assertIn("add ~/my-app/**", res_fh.stdout)
+            self.assertIn("add ~/my-app to CLAUDE_MEM_EXCLUDED_PROJECTS", res_fh.stdout)
+            self.assertNotIn("add ~/my-app/**", res_fh.stdout)
             self.assertNotIn("add ~/**", res_fh.stdout)
+
+    def test_batch6_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Live symlink at .foreman/state.md or .foreman/bootstrap.json fails closed (never followed).
+            ext_ledger = Path(tmp) / "external-ledger.md"
+            ext_ledger.write_text("# external\n", encoding="utf-8")
+            sym_led = Path(tmp) / "sym-ledger"
+            _write_project_json(sym_led)
+            (sym_led / ".foreman" / "state.md").symlink_to(ext_ledger)
+            res_sl, data_sl = _run_probe(sym_led)
+            self.assertEqual(res_sl.returncode, 0, res_sl.stderr)
+            self.assertEqual(data_sl["mode"], "invalid_config")
+            res_sld = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=sym_led, env=_clean_env({"FOREMAN_HOME": str(sym_led)}),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_sld.returncode, 0)
+            self.assertIn("FAIL 1:", res_sld.stdout)
+
+            ext_bs = Path(tmp) / "external-bs.json"
+            sym_bs = Path(tmp) / "sym-bs"
+            _write_project_json(sym_bs)
+            ext_bs.write_text(json.dumps({
+                "repo": "example-org/example-app",
+                "coordinator_home": str(sym_bs),
+                "foreman_agent_id": "bot-ext",
+            }), encoding="utf-8")
+            (sym_bs / ".foreman" / "bootstrap.json").symlink_to(ext_bs)
+            res_sb, data_sb = _run_probe(sym_bs)
+            self.assertEqual(res_sb.returncode, 0, res_sb.stderr)
+            self.assertEqual(data_sb["mode"], "invalid_config")
+            res_sbd = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=sym_bs, env=_clean_env({"FOREMAN_HOME": str(sym_bs)}),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_sbd.returncode, 0)
+            self.assertIn("FAIL 1:", res_sbd.stdout)
+
+            # 2. Malformed SCP (extra :) and HTTPS (@ segment with .) fail closed with zero marker disclosure.
+            marker = "b6-secret-773311"
+            for idx, bad_remote in enumerate((
+                f"git:{marker}@host.invalid:o/r.git",
+                f"https://first.last/{marker}@host.invalid/o/r.git",
+            )):
+                with self.subTest(bad_remote=idx):
+                    rdir = Path(tmp) / f"bad-r-{idx}"
+                    _write_project_json(rdir)
+                    (rdir / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+                    _git("-C", str(rdir), "init", "-q")
+                    _git("-C", str(rdir), "remote", "add", "origin", bad_remote)
+                    res_p, data_p = _run_probe(rdir)
+                    self.assertEqual(res_p.returncode, 0, res_p.stderr)
+                    self.assertEqual(data_p["mode"], "invalid_config")
+                    self.assertNotIn(marker, res_p.stdout + res_p.stderr)
+                    res_d = subprocess.run(
+                        ["bash", str(PREFLIGHT)], cwd=rdir, env=_clean_env({"FOREMAN_HOME": str(rdir)}),
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(res_d.returncode, 0)
+                    self.assertIn("FAIL 1:", res_d.stdout)
+                    self.assertNotIn(marker, res_d.stdout + res_d.stderr)
+
+            # 3. ssh:// underscore alias + port with @ path segment (redacted in output) and SCP [old] in path.
+            valid_at = Path(tmp) / "valid-at"
+            _write_project_json(valid_at)
+            (valid_at / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+            _git("-C", str(valid_at), "init", "-q")
+            _git("-C", str(valid_at), "remote", "add", "origin", "ssh://git@my_alias:2222/team@site/other.git")
+            _git("-C", str(valid_at), "remote", "add", "r2", "git@host.example:team[old]/repo.git")
+            tmp_probe = Path(tmp) / "empty-tmpdir"
+            tmp_probe.mkdir()
+            res_va, data_va = _run_probe(valid_at, env_extra={"TMPDIR": str(tmp_probe)})
+            self.assertEqual(res_va.returncode, 0, res_va.stderr)
+            self.assertEqual(data_va["mode"], "configured")
+            self.assertEqual(data_va["origin"], "my_alias:2222/<redacted>/other.git")
+            self.assertNotIn("team@site", res_va.stdout + res_va.stderr)
+            # Zero temp files written under TMPDIR during --probe.
+            self.assertEqual(list(tmp_probe.iterdir()), [])
+
+            # 4. Push-URL-only app checkout (fork fetch URL + app push URL) -> app_checkout / FAIL 1.
+            push_wt = Path(tmp) / "example-app"
+            _write_project_json(push_wt)
+            (push_wt / ".foreman" / "state.md").write_text("# l\n", encoding="utf-8")
+            _git("-C", str(push_wt), "init", "-q")
+            _git("-C", str(push_wt), "remote", "add", "origin", "https://github.com/fork-org/example-app.git")
+            _git("-C", str(push_wt), "remote", "set-url", "--push", "origin", "https://github.com/example-org/example-app.git")
+            res_pw, data_pw = _run_probe(push_wt)
+            self.assertEqual(res_pw.returncode, 0, res_pw.stderr)
+            self.assertEqual(data_pw["mode"], "app_checkout")
+            res_pwd = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=push_wt, env=_clean_env({"FOREMAN_HOME": str(push_wt)}),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_pwd.returncode, 0)
+            self.assertIn("FAIL 1:", res_pwd.stdout)
 
     def test_default_preflight_keeps_legacy_foreman_home_passing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1238,6 +1328,9 @@ class FirstRunDocContractTests(unittest.TestCase):
         self.assertIn("Create-time precondition", init_md)
         self.assertIn("At entry AND on the resumed turn after owner answers", init_md)
         self.assertIn('user.name="showrunner" -c user.email="showrunner@localhost"', init_md)
+        self.assertIn("add .foreman/project.json", init_md)
+        self.assertIn("add .foreman/bootstrap.json", init_md)
+        self.assertIn("only resume incomplete post-ledger setup artifacts after confirming incumbent custody", init_md)
         self.assertIn("**all** configured git remotes", preflight_md)
         self.assertIn("separate from post-init configured Antigravity first-turn checklist", runtime_md)
         self.assertIn("ensure `tracker.status_label` exists first", status_md)
@@ -1268,7 +1361,9 @@ class FirstRunDocContractTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             for pattern in leak_patterns:
                 self.assertIsNone(pattern.search(text), f"leak match {pattern.pattern} in {path}")
-            for match in bash_cmd_re.finditer(text):
+            # Join shell line continuations before matching/splitting commands.
+            joined = re.sub(r"\\\n[ \t]*", " ", text)
+            for match in bash_cmd_re.finditer(joined):
                 raw_cmd = match.group(1).strip().split("|", 1)[0].strip()
                 normalized = raw_cmd.replace("${CLAUDE_SKILL_DIR}", stamped_root).replace(
                     "$CLAUDE_SKILL_DIR", stamped_root
