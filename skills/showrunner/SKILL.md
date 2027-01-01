@@ -15,9 +15,9 @@ Request: $ARGUMENTS
 
 > **Naming note:** User-facing command and role name is **Showrunner** (`/dev:showrunner`; owner-intent alias `/showrunner`). Internal config/ledger keys and filenames (`.foreman/`, `foreman_agent_id`, `foreman_epoch`, `foreman_grant`, `foreman_mark`, `FOREMAN_HOME`, `FOREMAN_HARNESS`) are retained aliases until the dedicated key-rename issue (`#243`).
 
-## Runtime compatibility candidate
+## Runtime compatibility (Traycer 2.0)
 
-**Staged, not installed or approved for rollout.** Before any workflow action read `runtime-compatibility.md`; its Traycer 2.0 creation, communication, custody and scheduling rules govern this candidate. This is a compatibility patch, not the full internal-key rename (`#243`).
+Before any workflow action read `runtime-compatibility.md`; its Traycer 2.0 creation, communication, custody and scheduling rules govern this skill. Internal `.foreman/` and `foreman_*` keys remain retained aliases until `#243`.
 
 ## Owner invocation (0.3.13)
 

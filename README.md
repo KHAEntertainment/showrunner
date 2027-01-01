@@ -42,7 +42,7 @@ Out of the box, Showrunner runs entirely in Claude Code and uses Agent Teams for
 
 Run it inside Traycer and each worker can use a different harness: Claude Code, Codex, OpenCode, Cursor, and more. You decide which harness, model, subscription, and reasoning effort each role gets, in your project's routing policy or your Traycer agent selection guide. That lets you spread token spend across providers and put each model on the work it does best.
 
-The lead can run from Codex or OpenCode too. When one provider hits its rate limit, you can start a new lead on another harness; it reads the saved run state, checks on the agents already working, and continues without launching duplicates.
+The lead can run from Codex or OpenCode too (with Antigravity preflight and adapter-contract support under Traycer 2.0; see [Execution backends](docs/backends.md#surface-status)). When one provider hits its rate limit, you can start a new Codex or OpenCode lead; it reads the saved run state, checks on the agents already working, and continues without launching duplicates.
 
 We develop against Traycer first and keep the plain Claude Code path fully supported.
 
@@ -111,7 +111,7 @@ Restart Claude Code, then start a run:
 /dev add CSV export to the reports page
 ```
 
-Use `/dev:readme-authoring` for README work. Plain `/dev` needs Claude Code 2.1.265 or later. On older versions, or if another `/dev` command is already installed (such as a manual install), use the plugin's full name: `/dev:dev`.
+Use `/dev:readme-authoring` for README work and `/dev:showrunner` (alias `/showrunner`) for multi-milestone coordination under Traycer 2.0. Plain `/dev` needs Claude Code 2.1.265 or later. On older versions, or if another `/dev` command is already installed (such as a manual install), use the plugin's full name: `/dev:dev`.
 
 Showrunner only starts when you ask for it. Ordinary coding questions and edits stay ordinary. You can also say during planning that you want the dev workflow once implementation starts, and the agent will invoke it for you after you accept the plan.
 
@@ -132,7 +132,7 @@ Prefer a manual install or Windows? See [Installation](docs/install.md).
 | --- | --- | --- |
 | Claude Code only | Nothing beyond the quick start | Most people. Parallel agents use Claude Code's Agent Teams. |
 | Claude Code + Traycer | [Traycer](https://github.com/traycerai/traycer) | Workers on Codex, OpenCode, Cursor, and other harnesses; a model per role; long runs spread across providers |
-| Codex or OpenCode as the lead | Traycer and the [manual installer](docs/install.md) | Moving the lead to another provider when one is rate-limited |
+| Codex, OpenCode, or Antigravity as the lead | Traycer and the [manual installer](docs/install.md) | Moving the lead to Codex or OpenCode when one provider is rate-limited (Antigravity preflight/adapter-contract qualified under Traycer 2.0; see [surface status](docs/backends.md#surface-status)) |
 | Any of the above + Graft | [Graft](https://github.com/trailhq/Graft) | Code-graph evidence in QA and review |
 | Any of the above + Linear | Your harness's Linear connection | Pointing runs at Linear issues and updating them when the work ships (built-in adapter planned, [#104](https://github.com/KHAEntertainment/showrunner/issues/104)) |
 
@@ -149,7 +149,7 @@ Details on each are in [Execution backends](docs/backends.md).
 ## Learn more
 
 - [Installation](docs/install.md): every install path, updating, isolated installs, Windows
-- [Execution backends](docs/backends.md): Claude-native and Traycer, backend detection, running the lead from Codex or OpenCode
+- [Execution backends](docs/backends.md): Claude-native and Traycer, backend detection, running the lead from Codex, OpenCode, or Antigravity
 - [Guarantees](docs/guarantees.md): the rules every run follows
 - [Architecture decisions](docs/architecture.md) and [dogfooding lessons](docs/dogfooding.md)
 - [Changelog](CHANGELOG.custom.md) and [upstream maintenance](UPSTREAM.md)

@@ -8,6 +8,63 @@ build metadata in `skills/dev/SKILL.md` (`2.0.0+upstream.3e87db0`). Entries belo
 `v2.0.0` predate that scheme: they use `custom-vX.Y.Z-upstream.SHA` headings and
 record upstream SHAs as plain text in their `### Upstream` blocks.
 
+## v2.3.0 — 2027-01-01
+
+### Added
+
+- The `dev` plugin exposes `/dev`, `/dev:readme-authoring` and
+  `/dev:showrunner` (alias `/showrunner`). By default, `install.sh` and
+  `install.ps1` install `dev`, `dev-readme-authoring` and `dev-showrunner`
+  (`/dev-showrunner` on slash-command surfaces). The validator, migration
+  tests and suite parity checks cover all three skills.
+  Showrunner's `runtime-compatibility.md` replaces legacy role-registry
+  assumptions with custody checks against the Traycer 2.0 roster, ledger
+  and charter.
+  `goal.md` and `phase4.md` specify the records `/dev` passes to Showrunner
+  on managed runs. `tests/test_showrunner_package.py` checks the package
+  and that contract (#199, PR #277).
+- On first run under Traycer 2.0, `/dev:showrunner` uses a read-only
+  `preflight.sh --probe` to decide where to start. Setup can reuse a
+  verified coordinator, including one in `~/foreman/<name>`. For a new
+  coordinator, `init-project.sh` defaults to `~/showrunner/<name>`.
+  Set `SHOWRUNNER_ROOT` or pass `--root` to choose another root.
+  Automatic setup requires verified memory isolation, proof that the host
+  can rebind the workspace before the first turn and explicit owner
+  confirmation. Only then does setup create the `Showrunner: <name>` bot
+  and rebind its workspace with `routing: "hold"` before its first turn.
+  Without rebind proof, setup creates no bot and offers manual launch
+  only if memory isolation is verified.
+  `.foreman/bootstrap.json` stores the coordinator binding. On retry, setup
+  checks it against the Traycer roster to reuse a verified bot. Concurrent
+  setups under different roots can still create separate bots.
+  Turn 1 checks readiness against the setup receipt and stops. Outside
+  Traycer, setup declines without writing state or changing `.dev.json`.
+  Standalone `/dev` still works. `tests/test_showrunner_first_run.py` runs
+  `preflight.sh` and `init-project.sh` directly. Its `FirstRunDocContractTests`
+  check the Markdown instructions for bot rebind, Turn 1 and the
+  non-Traycer decline (#275, PR #278).
+
+### Changed
+
+- The Traycer adapter, backend contract, validator and documentation now
+  follow the Traycer 2.0 CLI. They drop `--surface`, `agent inbox` and
+  the `supervised` and `auto_accept_edits` permission modes. After a lead
+  swap, the adapter uses bounded `agent transcript` reads to verify
+  report-backs. Antigravity (`antigravity`, Traycer chat/GUI) passed
+  preflight and adapter contract checks under the Traycer backend
+  (`backend_source: detected`) with the stamped `~/.agents/skills/dev` link
+  and `H1` ledger checkpoints (`continuity: fallback`). As recorded in
+  [surface status](docs/backends.md#surface-status), live Antigravity
+  worker dispatch and end-to-end execution proof remain pending WP-4
+  (#274, PR #276).
+- Showrunner retains `.foreman/` and `foreman_*` as internal aliases for
+  configuration and ledger keys until #243. All 53 fixtures in
+  `docs/v2.2/contracts/` remain unchanged.
+
+### Upstream
+
+Base unchanged (`upstream.3e87db0`). No new upstream source incorporated.
+
 ## v2.2.0 — 2026-12-31
 
 ### Added

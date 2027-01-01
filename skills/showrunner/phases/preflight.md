@@ -36,6 +36,6 @@ Order: `traycer_get_self` first (check 6), because its harness goes into the scr
 
 After preflight, read the ledger, latest status and open decisions. Follow `runtime-compatibility.md` Watchdog: manual by default; verify any explicitly approved scheduler before claiming it armed. No timer or harness change lifts a pause.
 
-## Runtime capability check (staged candidate)
+## Runtime capability check
 
 Read `runtime-compatibility.md` at startup. Verify actual harness/skill loading, owner messaging, tracker and custody records. Before a later dispatch or automated first-run coordinator bootstrap require current bot/worker APIs, safe pre-process workspace rebind and verified effective memory route. Missing creation capability blocks dispatch and automated bootstrap (with the one-step manual launch fallback), not a read-only status. A missing scheduler means manual mode, never a claimed hourly service. Existing legacy Claude-Mem warnings are historical diagnostics: never reinstall it to clear a warning. No live memory writes or host configuration changes are authorized by preflight.
