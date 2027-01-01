@@ -484,6 +484,129 @@ class PreflightProbeTests(unittest.TestCase):
             self.assertIn("FAIL 1:", res_wt_def.stdout)
             self.assertIn("is the app checkout", res_wt_def.stdout)
 
+    def test_bootstrap_redacts_conflict_and_enforces_repo_and_todo_slugs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Redact conflict diagnostics when project.json repo.github holds a credential-bearing URL.
+            coord = Path(tmp) / "redact-coord"
+            cred_user = "cred-user-9911"
+            cred_secret = "cred-secret-992233"
+            cred_url = f"https://{cred_user}:{cred_secret}@github.com/example-org/example-app.git"
+            _write_project_json(coord, {"repo.github": cred_url})
+            valid_binding = {
+                "repo": "example-org/example-app",
+                "coordinator_home": str(coord),
+                "foreman_agent_id": "bot-redact",
+                "bot_title": "Showrunner: redact-coord",
+                "bound_at": "2027-01-01T00:00:00Z",
+            }
+            (coord / ".foreman" / "bootstrap.json").write_text(json.dumps(valid_binding), encoding="utf-8")
+
+            res_p, data_p = _run_probe(coord)
+            self.assertEqual(res_p.returncode, 0, res_p.stderr)
+            self.assertEqual(data_p["mode"], "invalid_config")
+            self.assertEqual(data_p["reason"], "bootstrap.json repo conflicts with project.json repo.github")
+            for forbidden in (cred_user, cred_secret, cred_url):
+                self.assertNotIn(forbidden, res_p.stdout)
+                self.assertNotIn(forbidden, res_p.stderr)
+
+            res_d = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=coord, env=dict(os.environ, FOREMAN_HOME=str(coord)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_d.returncode, 0)
+            self.assertIn("FAIL 1: bootstrap.json repo conflicts with project.json repo.github", res_d.stdout)
+            for forbidden in (cred_user, cred_secret, cred_url):
+                self.assertNotIn(forbidden, res_d.stdout)
+                self.assertNotIn(forbidden, res_d.stderr)
+
+            # 2a. Missing / null / empty bootstrap.repo in linked app worktree fails closed (invalid_config / FAIL 1).
+            main_repo = Path(tmp) / "wt-main"
+            main_repo.mkdir()
+            subprocess.run(["git", "-C", str(main_repo), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git", "-C", str(main_repo),
+                    "-c", "user.name=tester", "-c", "user.email=tester@localhost",
+                    "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "init",
+                ],
+                check=True,
+            )
+            wt = Path(tmp) / "missing-brepo-wt"
+            subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True)
+            _write_project_json(wt, {"repo.github": "TODO owner/repo", "repo.path_patterns": ["unrelated"]})
+            for case_label, repo_val in (("missing", ...), ("null", None), ("empty", "")):
+                with self.subTest(bootstrap_repo=case_label):
+                    b_bad = {
+                        "coordinator_home": str(wt),
+                        "foreman_agent_id": "bot-wt-bad",
+                        "bot_title": "Showrunner: missing-brepo-wt",
+                        "bound_at": "2027-01-01T00:00:00Z",
+                    }
+                    if repo_val is not ...:
+                        b_bad["repo"] = repo_val
+                    (wt / ".foreman" / "bootstrap.json").write_text(json.dumps(b_bad), encoding="utf-8")
+                    res_mp, data_mp = _run_probe(wt)
+                    self.assertEqual(res_mp.returncode, 0, res_mp.stderr)
+                    self.assertEqual(data_mp["mode"], "invalid_config")
+                    self.assertNotEqual(data_mp["mode"], "init_pending")
+                    res_md = subprocess.run(
+                        ["bash", str(PREFLIGHT)], cwd=wt, env=dict(os.environ, FOREMAN_HOME=str(wt)),
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(res_md.returncode, 0)
+                    self.assertIn("FAIL 1:", res_md.stdout)
+                    self.assertNotIn("FAIL 0:", res_md.stdout)
+
+            # 2b. Real slug todo-org/app is NOT treated as a TODO placeholder.
+            todo_slug = Path(tmp) / "todo-slug-coord"
+            _write_project_json(todo_slug, {"repo.github": "todo-org/app"})
+            (todo_slug / ".foreman" / "bootstrap.json").write_text(
+                json.dumps({
+                    "repo": "other/app",
+                    "coordinator_home": str(todo_slug),
+                    "foreman_agent_id": "bot-todo-slug",
+                    "bot_title": "Showrunner: todo-slug-coord",
+                    "bound_at": "2027-01-01T00:00:00Z",
+                }),
+                encoding="utf-8",
+            )
+            res_tp, data_tp = _run_probe(todo_slug)
+            self.assertEqual(res_tp.returncode, 0, res_tp.stderr)
+            self.assertEqual(data_tp["mode"], "invalid_config")
+            self.assertEqual(data_tp["reason"], "bootstrap.json repo conflicts with project.json repo.github")
+            res_td = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=todo_slug, env=dict(os.environ, FOREMAN_HOME=str(todo_slug)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_td.returncode, 0)
+            self.assertIn("FAIL 1:", res_td.stdout)
+            self.assertNotIn("FAIL 0:", res_td.stdout)
+
+            # 3. Dot-prefixed valid repo name (example-org/.github) passes both validators.
+            dot_coord = Path(tmp) / "dot-coord"
+            _write_project_json(dot_coord, {"repo.github": "example-org/.github"})
+            (dot_coord / ".foreman" / "bootstrap.json").write_text(
+                json.dumps({
+                    "repo": "example-org/.github",
+                    "coordinator_home": str(dot_coord),
+                    "foreman_agent_id": "bot-dot",
+                    "bot_title": "Showrunner: dot-coord",
+                    "bound_at": "2027-01-01T00:00:00Z",
+                }),
+                encoding="utf-8",
+            )
+            res_dp, data_dp = _run_probe(dot_coord)
+            self.assertEqual(res_dp.returncode, 0, res_dp.stderr)
+            self.assertEqual(data_dp["mode"], "init_pending")
+            self.assertEqual(data_dp["bootstrap_repo"], "example-org/.github")
+            res_dd = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=dot_coord, env=dict(os.environ, FOREMAN_HOME=str(dot_coord)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_dd.returncode, 0)
+            self.assertNotIn("FAIL 1:", res_dd.stdout)
+            self.assertIn("FAIL 8:", res_dd.stdout)
+
     def test_probe_handles_local_filesystem_paths_with_at_sign(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for idx, origin_url in enumerate(("/tmp/team@site/repo", "file:///tmp/team@site/repo", "dir/team@site/repo")):

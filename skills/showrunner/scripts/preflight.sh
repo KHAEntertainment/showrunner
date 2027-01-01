@@ -213,9 +213,18 @@ def origin_matches_slug(origin_text, slug):
     return lo_origin == lo_slug or lo_origin.endswith("/" + lo_slug)
 
 def valid_repo_slug(slug):
-    return isinstance(slug, str) and bool(
-        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", slug)
+    if not isinstance(slug, str) or slug.count("/") != 1:
+        return False
+    owner, repo = slug.split("/", 1)
+    return (
+        bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", owner))
+        and bool(re.fullmatch(r"[A-Za-z0-9._-]+", repo))
+        and repo not in (".", "..")
     )
+
+def is_todo_str(s):
+    u = s.strip().upper()
+    return u == "TODO" or u.startswith("TODO ") or u.startswith("TODO:")
 
 bootstrap_repo = ""
 # When .foreman/state.md does NOT exist yet, validate .foreman/bootstrap.json strictly.
@@ -247,13 +256,12 @@ if bootstrap_present and not ledger_present:
         out["reason"] = "bootstrap.json coordinator_home does not match current directory"
         emit()
     brepo = bdata.get("repo")
-    if brepo not in (None, ""):
-        if not valid_repo_slug(brepo):
-            out["mode"] = "invalid_config"
-            out["reason"] = "bootstrap.json repo must be a valid owner/repo slug"
-            emit()
-        bootstrap_repo = brepo
-        out["bootstrap_repo"] = brepo
+    if not valid_repo_slug(brepo):
+        out["mode"] = "invalid_config"
+        out["reason"] = "bootstrap.json repo must be a valid owner/repo slug"
+        emit()
+    bootstrap_repo = brepo
+    out["bootstrap_repo"] = brepo
     out["bootstrap_agent_id"] = bid
 
 if not proj_present:
@@ -295,7 +303,7 @@ def get(path):
 
 def has_todo(v):
     if isinstance(v, str):
-        return v.upper().startswith("TODO")
+        return is_todo_str(v)
     if isinstance(v, list):
         return any(has_todo(x) for x in v)
     if isinstance(v, dict):
@@ -316,7 +324,7 @@ slug = get("repo.github")
 confirmed_slug = slug if isinstance(slug, str) and slug and not has_todo(slug) else ""
 if bootstrap_repo and confirmed_slug and bootstrap_repo.lower() != confirmed_slug.lower():
     out["mode"] = "invalid_config"
-    out["reason"] = f"bootstrap.json repo ({bootstrap_repo}) conflicts with project.json repo.github ({confirmed_slug})"
+    out["reason"] = "bootstrap.json repo conflicts with project.json repo.github"
     emit()
 effective_slug = confirmed_slug or bootstrap_repo
 
@@ -325,7 +333,7 @@ if in_git_repo:
     if origin_status == "ok" and effective_slug:
         if origin_matches_slug(safe_origin, effective_slug):
             out["mode"] = "app_checkout"
-            out["reason"] = f"folder origin ({safe_origin}) matches repo ({effective_slug})"
+            out["reason"] = f"folder origin ({safe_origin}) matches configured repository"
             emit()
     if not in_own_git:
         pats = get("repo.path_patterns")
@@ -402,24 +410,35 @@ if not isinstance(ch, str) or not ch.strip():
     print("FAIL bootstrap.json coordinator_home must be a non-empty string"); sys.exit(0)
 if os.path.realpath(ch) != os.path.realpath(here):
     print("FAIL bootstrap.json coordinator_home does not match current directory"); sys.exit(0)
+def valid_repo_slug(slug):
+    if not isinstance(slug, str) or slug.count("/") != 1:
+        return False
+    owner, repo = slug.split("/", 1)
+    return (
+        bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", owner))
+        and bool(re.fullmatch(r"[A-Za-z0-9._-]+", repo))
+        and repo not in (".", "..")
+    )
+
+def is_todo_str(s):
+    u = s.strip().upper()
+    return u == "TODO" or u.startswith("TODO ") or u.startswith("TODO:")
+
 brepo = bdata.get("repo")
-if brepo not in (None, ""):
-    if not isinstance(brepo, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", brepo):
-        print("FAIL bootstrap.json repo must be a valid owner/repo slug"); sys.exit(0)
-    if os.path.isfile(pf):
-        try:
-            pdata = json.load(open(pf, encoding="utf-8"))
-        except Exception:
-            pdata = None
-        if isinstance(pdata, dict):
-            repo_obj = pdata.get("repo")
-            slug = repo_obj.get("github") if isinstance(repo_obj, dict) else None
-            if isinstance(slug, str) and slug and not slug.upper().startswith("TODO"):
-                if brepo.lower() != slug.lower():
-                    print(f"FAIL bootstrap.json repo ({brepo}) conflicts with project.json repo.github ({slug})"); sys.exit(0)
-    print(f"OK {brepo}")
-else:
-    print("OK")
+if not valid_repo_slug(brepo):
+    print("FAIL bootstrap.json repo must be a valid owner/repo slug"); sys.exit(0)
+if os.path.isfile(pf):
+    try:
+        pdata = json.load(open(pf, encoding="utf-8"))
+    except Exception:
+        pdata = None
+    if isinstance(pdata, dict):
+        repo_obj = pdata.get("repo")
+        slug = repo_obj.get("github") if isinstance(repo_obj, dict) else None
+        if isinstance(slug, str) and slug and not is_todo_str(slug):
+            if brepo.lower() != slug.lower():
+                print("FAIL bootstrap.json repo conflicts with project.json repo.github"); sys.exit(0)
+print(f"OK {brepo}")
 PY
 )"
   case "$b_verdict" in
@@ -475,7 +494,9 @@ kind = get("tracker.kind")
 if kind == "linear": required.append("tracker.project_id")
 elif kind == "github": required += ["tracker.repo", "tracker.status_label"]
 def todo(v):
-    if isinstance(v, str): return v.upper().startswith("TODO")
+    if isinstance(v, str):
+        u = v.strip().upper()
+        return u == "TODO" or u.startswith("TODO ") or u.startswith("TODO:")
     if isinstance(v, list): return any(todo(x) for x in v)
     if isinstance(v, dict): return any(todo(x) for x in v.values())
     return False
