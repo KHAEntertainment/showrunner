@@ -1,0 +1,584 @@
+"""Unit, script-behavior, and doc-contract tests for Showrunner first-run setup (WP-3, #275)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SHOWRUNNER = ROOT / "skills" / "showrunner"
+PREFLIGHT = SHOWRUNNER / "scripts" / "preflight.sh"
+INIT_PROJECT = SHOWRUNNER / "scripts" / "init-project.sh"
+EXAMPLE_PROJECT = SHOWRUNNER / "examples" / "example.project.json"
+
+
+def _write_project_json(folder: Path, overrides: dict | None = None) -> Path:
+    data = json.loads(EXAMPLE_PROJECT.read_text(encoding="utf-8"))
+    data["name"] = folder.name
+    if overrides:
+        for key, value in overrides.items():
+            parts = key.split(".")
+            target = data
+            for part in parts[:-1]:
+                target = target[part]
+            target[parts[-1]] = value
+    path = folder / ".foreman" / "project.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return path
+
+
+def _snapshot_tree(root: Path) -> list[tuple[str, bytes]]:
+    entries: list[tuple[str, bytes]] = []
+    for path in sorted(root.rglob("*")):
+        rel = str(path.relative_to(root))
+        entries.append((rel, path.read_bytes() if path.is_file() else b"<dir>"))
+    return entries
+
+
+def _run_probe(cwd: Path, *, env_extra: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], dict]:
+    env = dict(os.environ, FOREMAN_HARNESS="antigravity")
+    env.pop("FOREMAN_HOME", None)
+    if env_extra:
+        env.update(env_extra)
+    res = subprocess.run(
+        ["bash", str(PREFLIGHT), "--probe"],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    payload = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else {}
+    return res, payload
+
+
+class PreflightProbeTests(unittest.TestCase):
+    def test_probe_configured_and_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "example-app"
+            _write_project_json(folder)
+            (folder / ".foreman" / "state.md").write_text("# ledger\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True)
+            before = _snapshot_tree(folder)
+
+            res, data = _run_probe(folder)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(data["mode"], "configured")
+            self.assertTrue(data["project_file_present"])
+            self.assertTrue(data["ledger_present"])
+            self.assertTrue(data["has_legacy_foreman_dir"])
+            self.assertEqual(data["name"], "example-app")
+            self.assertEqual(_snapshot_tree(folder), before)
+
+    def test_probe_init_pending_for_todo_and_missing_ledger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            todo_dir = Path(tmp) / "todo-proj"
+            _write_project_json(
+                todo_dir,
+                {
+                    "repo.github": "TODO owner/repo",
+                    "orchestrator.harnessId": "TODO (select from active guide)",
+                },
+            )
+            res_todo, data_todo = _run_probe(todo_dir)
+            self.assertEqual(res_todo.returncode, 0, res_todo.stderr)
+            self.assertEqual(data_todo["mode"], "init_pending")
+            self.assertIn("repo.github", data_todo["reason"])
+            self.assertIn("orchestrator.harnessId", data_todo["reason"])
+
+            no_ledger_dir = Path(tmp) / "no-ledger"
+            _write_project_json(no_ledger_dir)
+            res_ledger, data_ledger = _run_probe(no_ledger_dir)
+            self.assertEqual(res_ledger.returncode, 0, res_ledger.stderr)
+            self.assertEqual(data_ledger["mode"], "init_pending")
+            self.assertFalse(data_ledger["ledger_present"])
+            self.assertIn("ledger missing", data_ledger["reason"])
+
+    def test_probe_uninitialized_non_git_and_local_git_without_origin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "empty with spaces"
+            plain.mkdir()
+            res_plain, data_plain = _run_probe(plain)
+            self.assertEqual(res_plain.returncode, 0, res_plain.stderr)
+            self.assertEqual(data_plain["mode"], "uninitialized")
+            self.assertFalse(data_plain["project_file_present"])
+
+            local_git = Path(tmp) / "local-only"
+            local_git.mkdir()
+            subprocess.run(["git", "-C", str(local_git), "init", "-q"], check=True)
+            res_git, data_git = _run_probe(local_git)
+            self.assertEqual(res_git.returncode, 0, res_git.stderr)
+            self.assertEqual(data_git["mode"], "uninitialized")
+            self.assertTrue(data_git.get("has_own_git"))
+
+    def test_probe_app_checkout_variants_and_credential_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # (a) App checkout without .foreman/project.json, origin has credentials.
+            app = Path(tmp) / "checkout with spaces"
+            app.mkdir()
+            subprocess.run(["git", "-C", str(app), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(app),
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://test-user:super-secret-token@github.com/example-org/example-app.git",
+                ],
+                check=True,
+            )
+            res_app, data_app = _run_probe(app)
+            self.assertEqual(res_app.returncode, 0, res_app.stderr)
+            self.assertEqual(data_app["mode"], "app_checkout")
+            self.assertEqual(data_app["origin"], "github.com/example-org/example-app.git")
+            combined = res_app.stdout + res_app.stderr
+            self.assertNotIn("test-user", combined)
+            self.assertNotIn("super-secret-token", combined)
+
+            # (b) Linked git worktree without origin remote or project.json.
+            main_repo = Path(tmp) / "main-repo"
+            main_repo.mkdir()
+            subprocess.run(["git", "-C", str(main_repo), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(main_repo),
+                    "-c",
+                    "user.name=tester",
+                    "-c",
+                    "user.email=tester@localhost",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "init",
+                ],
+                check=True,
+            )
+            wt = Path(tmp) / "linked-wt"
+            subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True)
+            res_wt, data_wt = _run_probe(wt)
+            self.assertEqual(res_wt.returncode, 0, res_wt.stderr)
+            self.assertEqual(data_wt["mode"], "app_checkout")
+            self.assertTrue(data_wt.get("git_worktree"))
+
+            # (c) Folder with project.json whose SCP origin matches repo.github.
+            scp_dir = Path(tmp) / "example-app"
+            _write_project_json(scp_dir)
+            subprocess.run(["git", "-C", str(scp_dir), "init", "-q"], check=True)
+            subprocess.run(
+                ["git", "-C", str(scp_dir), "remote", "add", "origin", "git@github.com:example-org/example-app.git"],
+                check=True,
+            )
+            res_scp, data_scp = _run_probe(scp_dir)
+            self.assertEqual(res_scp.returncode, 0, res_scp.stderr)
+            self.assertEqual(data_scp["mode"], "app_checkout")
+            self.assertEqual(data_scp["origin"], "github.com/example-org/example-app.git")
+
+    def test_probe_invalid_config_cases_and_malformed_origin_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_json = Path(tmp) / "bad-json"
+            (bad_json / ".foreman").mkdir(parents=True)
+            (bad_json / ".foreman" / "project.json").write_text("{not json", encoding="utf-8")
+            res, data = _run_probe(bad_json)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(data["mode"], "invalid_config")
+
+            non_dict = Path(tmp) / "non-dict"
+            (non_dict / ".foreman").mkdir(parents=True)
+            (non_dict / ".foreman" / "project.json").write_text("[]", encoding="utf-8")
+            res_nd, data_nd = _run_probe(non_dict)
+            self.assertEqual(res_nd.returncode, 0, res_nd.stderr)
+            self.assertEqual(data_nd["mode"], "invalid_config")
+
+            mismatch = Path(tmp) / "actual-name"
+            _write_project_json(mismatch, {"name": "other-name"})
+            res_mm, data_mm = _run_probe(mismatch)
+            self.assertEqual(res_mm.returncode, 0, res_mm.stderr)
+            self.assertEqual(data_mm["mode"], "invalid_config")
+            self.assertIn("does not match folder", data_mm["reason"])
+
+            bad_kind = Path(tmp) / "bad-kind"
+            _write_project_json(bad_kind, {"tracker.kind": "jira"})
+            res_bk, data_bk = _run_probe(bad_kind)
+            self.assertEqual(res_bk.returncode, 0, res_bk.stderr)
+            self.assertEqual(data_bk["mode"], "invalid_config")
+
+            bad_port = Path(tmp) / "bad-port"
+            _write_project_json(bad_port)
+            subprocess.run(["git", "-C", str(bad_port), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(bad_port),
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://test-user:super-secret-token@github.com:notaport/example-org/example-app.git",
+                ],
+                check=True,
+            )
+            res_bp, data_bp = _run_probe(bad_port)
+            self.assertEqual(res_bp.returncode, 0, res_bp.stderr)
+            self.assertEqual(data_bp["mode"], "invalid_config")
+            combined = res_bp.stdout + res_bp.stderr
+            for forbidden in ("test-user", "super-secret-token", "notaport", "ValueError"):
+                self.assertNotIn(forbidden, combined)
+
+            other_home = Path(tmp) / "other-home"
+            other_home.mkdir()
+            wrong_cwd = Path(tmp) / "wrong-cwd"
+            _write_project_json(wrong_cwd)
+            res_wc, data_wc = _run_probe(wrong_cwd, env_extra={"FOREMAN_HOME": str(other_home)})
+            self.assertEqual(res_wc.returncode, 0, res_wc.stderr)
+            self.assertEqual(data_wc["mode"], "invalid_config")
+            self.assertIn("FOREMAN_HOME", data_wc["reason"])
+
+    def test_probe_rejects_unknown_argument(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            res = subprocess.run(
+                ["bash", str(PREFLIGHT), "--bogus"],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 2)
+
+    def test_default_preflight_keeps_legacy_foreman_home_passing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "example-app"
+            _write_project_json(folder)
+            (folder / ".foreman" / "state.md").write_text("# Foreman ledger\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True)
+            env = dict(os.environ, FOREMAN_HOME=str(folder), FOREMAN_HARNESS="claude")
+            res = subprocess.run(
+                ["bash", str(PREFLIGHT)],
+                cwd=folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("PASS 0:", res.stdout)
+            self.assertIn("PASS 1:", res.stdout)
+            self.assertIn("PASS 8:", res.stdout)
+            self.assertIn("PREFLIGHT script side OK", res.stdout)
+
+
+class InitProjectScriptTests(unittest.TestCase):
+    def test_default_neutral_todo_seats_and_showrunner_root_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "roots with spaces"
+            env = dict(os.environ, SHOWRUNNER_ROOT=str(root))
+            env.pop("FOREMAN_MEMORY_URL", None)
+            res = subprocess.run(
+                ["bash", str(INIT_PROJECT), "demo-app"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            created = root / "demo-app"
+            data = json.loads((created / ".foreman" / "project.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["name"], "demo-app")
+            self.assertEqual(data["memory"]["system"], "none")
+            self.assertTrue(data["orchestrator"]["harnessId"].startswith("TODO"))
+            self.assertTrue(data["orchestrator"]["model"].startswith("TODO"))
+            self.assertEqual(data["orchestrator"]["workflow"], "/dev")
+            self.assertNotIn("claude", data["orchestrator"]["harnessId"].lower())
+            self.assertNotIn("opus", data["orchestrator"]["model"].lower())
+            self.assertIn("Showrunner: demo-app", res.stdout)
+
+            res_probe, probe = _run_probe(created)
+            self.assertEqual(res_probe.returncode, 0, res_probe.stderr)
+            self.assertEqual(probe["mode"], "init_pending")
+            self.assertIn("orchestrator.harnessId", probe["reason"])
+            self.assertIn("orchestrator.model", probe["reason"])
+
+    def test_custom_orchestrator_flags_and_gpgsign_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "coord root"
+            fake_gpg = Path(tmp) / "fail-gpg"
+            fake_gpg.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake_gpg.chmod(fake_gpg.stat().st_mode | stat.S_IXUSR)
+            gitconfig = Path(tmp) / "gitconfig"
+            gitconfig.write_text(
+                f"[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = {fake_gpg}\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1")
+            res = subprocess.run(
+                [
+                    "bash",
+                    str(INIT_PROJECT),
+                    "custom-app",
+                    "--root",
+                    str(root),
+                    "--orchestrator-harness",
+                    "antigravity",
+                    "--orchestrator-model",
+                    "gemini-helium",
+                    "--orchestrator-workflow",
+                    "/dev",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            created = root / "custom-app"
+            data = json.loads((created / ".foreman" / "project.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                data["orchestrator"],
+                {"harnessId": "antigravity", "model": "gemini-helium", "workflow": "/dev"},
+            )
+            log = subprocess.run(
+                ["git", "-C", str(created), "log", "--oneline", "-n", "1"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("init: coordinator folder for custom-app", log.stdout)
+
+    def test_refuses_existing_dir_without_clobbering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            existing = root / "keep-me"
+            existing.mkdir(parents=True)
+            sentinel = existing / "sentinel.txt"
+            sentinel.write_text("preserve\n", encoding="utf-8")
+            res = subprocess.run(
+                ["bash", str(INIT_PROJECT), "keep-me", "--root", str(root)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("already exists", res.stderr)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve\n")
+
+    def test_rolls_back_partial_dir_on_git_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            bad_git = bin_dir / "git"
+            bad_git.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
+            bad_git.chmod(bad_git.stat().st_mode | stat.S_IXUSR)
+            env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+            res = subprocess.run(
+                ["bash", str(INIT_PROJECT), "rollback-app", "--root", str(root)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 42, res.stdout + res.stderr)
+            self.assertFalse((root / "rollback-app").exists(), "partial dir was not cleaned up")
+
+    def test_memory_url_stdin_and_env_keep_url_off_python_argv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            argv_log = Path(tmp) / "py_argv.txt"
+            real_py = subprocess.run(["which", "python3"], capture_output=True, text=True, check=True).stdout.strip()
+            wrapper = bin_dir / "python3"
+            wrapper.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{argv_log}'\nexec '{real_py}' \"$@\"\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+            env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+            secret_url = "https://memory.example.invalid/project-bank"
+
+            # (a) --memory-url-stdin
+            res_stdin = subprocess.run(
+                ["bash", str(INIT_PROJECT), "stdin-app", "--root", str(root), "--memory", "hindsight", "--memory-url-stdin"],
+                input=secret_url + "\n",
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_stdin.returncode, 0, res_stdin.stdout + res_stdin.stderr)
+            self.assertNotIn(secret_url, argv_log.read_text(encoding="utf-8"))
+            data_stdin = json.loads((root / "stdin-app" / ".foreman" / "project.json").read_text(encoding="utf-8"))
+            self.assertEqual(data_stdin["memory"]["url"], secret_url)
+
+            # (b) FOREMAN_MEMORY_URL env var
+            argv_log.write_text("", encoding="utf-8")
+            env_url = dict(env, FOREMAN_MEMORY_URL=secret_url)
+            res_env = subprocess.run(
+                ["bash", str(INIT_PROJECT), "env-app", "--root", str(root), "--memory", "hindsight"],
+                env=env_url,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_env.returncode, 0, res_env.stdout + res_env.stderr)
+            self.assertNotIn(secret_url, argv_log.read_text(encoding="utf-8"))
+
+            # (c) legacy --memory-url warns without echoing URL and keeps URL off python argv
+            argv_log.write_text("", encoding="utf-8")
+            res_leg = subprocess.run(
+                ["bash", str(INIT_PROJECT), "leg-app", "--root", str(root), "--memory", "hindsight", "--memory-url", secret_url],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_leg.returncode, 0, res_leg.stdout + res_leg.stderr)
+            self.assertIn("deprecated", res_leg.stderr)
+            self.assertNotIn(secret_url, res_leg.stderr)
+            self.assertNotIn(secret_url, argv_log.read_text(encoding="utf-8"))
+
+    def test_memory_url_rejects_credentials_and_malformed_urls_and_rolls_back(self) -> None:
+        bad_urls = [
+            "https://test-user:super-secret-token@memory.example.invalid/bank",
+            "https://memory.example.invalid:notaport/bank",
+            "ftp://memory.example.invalid/bank",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            for idx, bad_url in enumerate(bad_urls):
+                with self.subTest(bad_url=idx):
+                    name = f"bad-url-{idx}"
+                    res = subprocess.run(
+                        ["bash", str(INIT_PROJECT), name, "--root", str(root), "--memory", "hindsight", "--memory-url-stdin"],
+                        input=bad_url + "\n",
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertFalse((root / name).exists(), "partial dir leaked on invalid URL")
+                    combined = res.stdout + res.stderr
+                    self.assertIn("redacted", combined)
+                    for secret in ("test-user", "super-secret-token", "notaport", bad_url):
+                        self.assertNotIn(secret, combined)
+
+    def test_rejects_invalid_names_and_retired_memory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            for bad_name in ("-leading-dash", "UpperCase", "bad_name", "../escape"):
+                with self.subTest(name=bad_name):
+                    res = subprocess.run(
+                        ["bash", str(INIT_PROJECT), bad_name, "--root", str(root)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertNotEqual(res.returncode, 0)
+            res_mem = subprocess.run(
+                ["bash", str(INIT_PROJECT), "ok-name", "--root", str(root), "--memory", "claude-mem"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res_mem.returncode, 0)
+            self.assertIn("retired", res_mem.stderr)
+
+
+class FirstRunDocContractTests(unittest.TestCase):
+    def test_entry_routing_and_alias_window_contracts(self) -> None:
+        skill_md = (SHOWRUNNER / "SKILL.md").read_text(encoding="utf-8")
+        preflight_md = (SHOWRUNNER / "phases" / "preflight.md").read_text(encoding="utf-8")
+        init_md = (SHOWRUNNER / "phases" / "init.md").read_text(encoding="utf-8")
+        runtime_md = (SHOWRUNNER / "runtime-compatibility.md").read_text(encoding="utf-8")
+        install_md = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
+
+        for token in ("--probe", "write nothing to `.dev.json`", "standalone `/dev`", "Showrunner: <name>", "Foreman:"):
+            self.assertIn(token, skill_md)
+
+        for mode in ("configured", "init_pending", "app_checkout", "uninitialized", "invalid_config"):
+            self.assertIn(f"`{mode}`", preflight_md)
+        self.assertIn("Showrunner:", preflight_md)
+        self.assertIn("Foreman:", preflight_md)
+        self.assertIn("without forced rename", preflight_md)
+
+        for token in (
+            "~/showrunner/<name>",
+            "~/foreman/<name>",
+            "traycer_list_agents(detail=\"full\")",
+            "traycer_request_input",
+            "traycer_create_bot",
+            "traycer_configure_agent",
+            'routing: "hold"',
+            "0 turns",
+            "traycer_reply",
+            'reading: "must_read"',
+            "~/.traycer",
+            "Antigravity",
+            "Architect",
+            "zero** backlog scans",
+            "zero** dashboard generation",
+            "zero** tracker issue/comment writes",
+            "zero** armed timers",
+            "zero** orchestrator launches",
+        ):
+            self.assertIn(token, init_md, f"init.md missing contract token: {token}")
+
+        for token in (
+            "Non-Traycer decline is stateless",
+            "traycer_create_bot",
+            'routing: "hold"',
+            "~/.traycer",
+            "Antigravity",
+            "setup-only readiness check",
+            "zero bot leak",
+        ):
+            self.assertIn(token, runtime_md, f"runtime-compatibility.md missing token: {token}")
+
+        self.assertIn("~/showrunner/<name>", install_md)
+        self.assertIn("~/foreman/<name>", install_md)
+        self.assertIn(".dev.json", install_md)
+
+    def test_modified_docs_quote_script_invocations_and_have_no_leaks(self) -> None:
+        bash_cmd_re = re.compile(r'(bash\s+"?\$\{CLAUDE_SKILL_DIR\}/scripts/[^\n`]+?)(?=[`,;]|$)')
+        stamped_root = "/tmp/config with spaces/skills/dev-showrunner"
+        leak_patterns = (
+            re.compile(r"dev-skill", re.IGNORECASE),
+            re.compile(r"\.ts\.net\b", re.IGNORECASE),
+            re.compile(r"(?<![\w.])/Users/\w|(?<![\w.])/home/\w|C:\\Users\\\w"),
+            re.compile(r"[\u3400-\u9fff]"),
+        )
+        targets = (
+            SHOWRUNNER / "SKILL.md",
+            SHOWRUNNER / "phases" / "preflight.md",
+            SHOWRUNNER / "phases" / "init.md",
+            SHOWRUNNER / "runtime-compatibility.md",
+        )
+        for path in targets:
+            text = path.read_text(encoding="utf-8")
+            for pattern in leak_patterns:
+                self.assertIsNone(pattern.search(text), f"leak match {pattern.pattern} in {path}")
+            for match in bash_cmd_re.finditer(text):
+                raw_cmd = match.group(1).strip().split("|", 1)[0].strip()
+                argv = shlex.split(raw_cmd.replace("${CLAUDE_SKILL_DIR}", stamped_root))
+                self.assertEqual(argv[0], "bash", f"{path}: {raw_cmd}")
+                self.assertTrue(
+                    argv[1].startswith(f"{stamped_root}/scripts/"),
+                    f"{path}: unquoted path split in {argv!r}",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
