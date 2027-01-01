@@ -1132,6 +1132,11 @@ def main() -> int:
         "--expect-reply",
         "--workspace-entry",
         "--carry-uncommitted",
+        # Issue #274: Traycer 2.0 defaults an omitted `--profile` to `ambient`
+        # (recorded as `traycer_ambient_default`). `traycer_last_used` stays
+        # pinned because `test_no_baseline_policy_token_is_ever_removed` forbids
+        # dropping a baseline token; `traycer.md` and the template retain it
+        # solely as the legacy Traycer 1.x `profile_source` ledger label.
         "traycer_last_used",
         "schema_version",
         "communication_response_id",

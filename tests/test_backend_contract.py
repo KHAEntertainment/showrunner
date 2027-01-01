@@ -333,26 +333,38 @@ class BackendContractTests(unittest.TestCase):
         """Issue #274: retired Traycer 1.x invocations must not remain executable,
         and PROJECT_CONTEXT_TEMPLATE.md must not default to removed modes."""
         adapter = self.read("backends/traycer.md")
+        def normalize_cmd(text: str) -> str:
+            return re.sub(r"\s+", " ", re.sub(r"\\\s*\n", " ", text))
+
         for block in re.findall(r"```[^\n]*\n(.*?)```", adapter, flags=re.DOTALL):
-            self.assertNotIn("agent inbox", block)
-            self.assertIsNone(re.search(r"agent create[^\n]*--surface\b", block))
-        wrapper = r"traycer_cli\.py\s+"
-        self.assertIsNone(re.search(wrapper + r"agent inbox\b", adapter))
-        self.assertIsNone(re.search(wrapper + r"agent create[^\n`]*--surface\b", adapter))
+            normalized = normalize_cmd(block)
+            self.assertIsNone(re.search(r"\bagent\s+inbox\b", normalized))
+            self.assertIsNone(re.search(r"\bagent\s+create\b.*?--surface\b", normalized))
+        normalized_adapter = normalize_cmd(adapter)
+        self.assertIsNone(re.search(r"traycer_cli\.py\s+agent\s+inbox\b", normalized_adapter))
+        self.assertIsNone(
+            re.search(r"traycer_cli\.py\s+agent\s+create\b[^`]*?--surface\b", normalized_adapter)
+        )
         self.assertIn("forbidden retired flag", adapter)
         for token in (
             "traycer_create_bot",
             "traycer_create_worker",
-            "full_access",
+            "`full_access`",
+            "`auto`",
             "auto_accept_edits",
+            "`ambient`",
+            "traycer_ambient_default",
             "git rev-parse --git-common-dir",
             "~/.traycer",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, adapter)
         template = self.read("templates/PROJECT_CONTEXT_TEMPLATE.md")
-        self.assertNotIn("permission_mode: supervised", template)
-        self.assertNotIn("permission_mode: auto_accept_edits", template)
+        self.assertIsNone(
+            re.search(r'permission_mode\s*:\s*["\']?(?:supervised|auto_accept_edits)["\']?', template)
+        )
+        self.assertIn("`ambient`", template)
+        self.assertIn("traycer_ambient_default", template)
 
     def test_route_precedence_validation_and_last_used(self) -> None:
         adapter = self.read("backends/traycer.md")
@@ -2943,12 +2955,16 @@ class RecoverySpecificationExamples(unittest.TestCase):
         return self.derive(True, "completed", all_sections, rows)
 
     def names_response_id(self, body: str) -> bool:
-        """traycer.md condition 3: the id appears "verbatim and in full".
+        """traycer.md condition 3: the id appears verbatim and in full on the
+        first non-empty line of the report body (e.g. `Response ID: <id>`).
 
-        A prefix, a different id, or the id inside a longer token does not
-        match.
+        A prefix, a different id, the id inside a longer token, or an id
+        appearing only on a later line does not match.
         """
-        return self.RESPONSE_ID in re.split(r"[^0-9A-Za-z-]+", body)
+        first_line = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        return bool(
+            re.fullmatch(rf"(?:Response ID:\s*)?{re.escape(self.RESPONSE_ID)}", first_line)
+        )
 
     def report(self, body_extra: str = "") -> tuple[str, int, str]:
         return (self.LANE, self.DISPATCHED_AT + 5, f"Response ID: {self.RESPONSE_ID}\n{body_extra}")
@@ -3021,6 +3037,12 @@ class RecoverySpecificationExamples(unittest.TestCase):
             "id embedded in a longer token": f"Response ID: x{self.RESPONSE_ID}x",
             "leading eight characters only": f"Response ID: {self.RESPONSE_ID[:8]}",
             "trailing characters cut off": f"Response ID: {self.RESPONSE_ID[:-1]}",
+            "missing first-line id (quoted only in body)": f"## Outputs\nQuoted {self.RESPONSE_ID} in evidence",
+            "wrong first-line id (expected quoted in body)": (
+                "Response ID: 00000000-0000-0000-0000-000000000000\n"
+                f"## Evidence\nRelated to {self.RESPONSE_ID}"
+            ),
+            "expected id with trailing text on line 1": f"thread {self.RESPONSE_ID}, done",
         }
         for name, body in near_misses.items():
             with self.subTest(name):
@@ -3031,12 +3053,12 @@ class RecoverySpecificationExamples(unittest.TestCase):
                         prev_lead_read=("completed", [(self.LANE, 105, body)]),
                     ),
                 )
-        # the exact id, anywhere in the message, still counts
+        # the exact id on the first non-empty line passes
         self.assertEqual(
             self.COMPLETE,
             self.recover(
                 new_lead_read=empty_new,
-                prev_lead_read=("completed", [(self.LANE, 105, f"thread {self.RESPONSE_ID}, done")]),
+                prev_lead_read=("completed", [(self.LANE, 105, f"Response ID: {self.RESPONSE_ID}\n## Outputs\ndone")]),
             ),
         )
 
@@ -3124,8 +3146,9 @@ class SwapTimeEvidenceTests(unittest.TestCase):
             "comes from the lane's recorded `agent_id`",
             "was sent after the recorded `dispatched_at`",
             "That is the new lead's own bounded `agent transcript --agent-id <lead-agent-id> --json` read and the bounded `agent transcript --agent-id <dispatched_by> --json` read.",
-            "contains the recorded `communication_response_id` verbatim and in full",
-            "a prefix, a different id, or a paraphrase does not match",
+            "on the **first non-empty line** of the report body",
+            "verbatim and in full; a prefix, a different id, or a paraphrase does not match",
+            "an ID appearing only later in the body or alongside a wrong first-line `Response ID` does not match",
             "A message from any other agent that quotes the id",
             "never qualifies",
             "No qualifying message with a `completed` stream stays `absent`",
