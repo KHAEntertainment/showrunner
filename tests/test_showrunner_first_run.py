@@ -388,9 +388,105 @@ class PreflightProbeTests(unittest.TestCase):
             self.assertEqual(data_bad["mode"], "invalid_config")
             self.assertIn("bootstrap.json", data_bad["reason"])
 
+            # (a) Mismatched coordinator_home -> invalid_config & default FAIL 1
+            bad_home = {**binding, "coordinator_home": str(Path(tmp) / "other-coord")}
+            bootstrap_path.write_text(json.dumps(bad_home), encoding="utf-8")
+            res_bh, data_bh = _run_probe(coord)
+            self.assertEqual(res_bh.returncode, 0, res_bh.stderr)
+            self.assertEqual(data_bh["mode"], "invalid_config")
+            self.assertIn("coordinator_home", data_bh["reason"])
+            res_bh_def = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=coord, env=dict(os.environ, FOREMAN_HOME=str(coord)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_bh_def.returncode, 0)
+            self.assertIn("FAIL 1:", res_bh_def.stdout)
+
+            # (b) bootstrap.repo conflicting with confirmed project.json repo.github -> invalid_config & default FAIL 1
+            _write_project_json(coord, {"repo.github": "other-org/other-app"})
+            bootstrap_path.write_text(json.dumps(binding), encoding="utf-8")
+            res_cf, data_cf = _run_probe(coord)
+            self.assertEqual(res_cf.returncode, 0, res_cf.stderr)
+            self.assertEqual(data_cf["mode"], "invalid_config")
+            self.assertIn("conflicts", data_cf["reason"])
+            res_cf_def = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=coord, env=dict(os.environ, FOREMAN_HOME=str(coord)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_cf_def.returncode, 0)
+            self.assertIn("FAIL 1:", res_cf_def.stdout)
+
+            # (c) missing / empty foreman_agent_id -> invalid_config & default FAIL 1
+            for bad_id in (None, "", "   "):
+                with self.subTest(bad_id=bad_id):
+                    b_missing = {**binding}
+                    if bad_id is None:
+                        b_missing.pop("foreman_agent_id")
+                    else:
+                        b_missing["foreman_agent_id"] = bad_id
+                    bootstrap_path.write_text(json.dumps(b_missing), encoding="utf-8")
+                    res_mi, data_mi = _run_probe(coord)
+                    self.assertEqual(res_mi.returncode, 0, res_mi.stderr)
+                    self.assertEqual(data_mi["mode"], "invalid_config")
+                    self.assertIn("foreman_agent_id", data_mi["reason"])
+                    res_mi_def = subprocess.run(
+                        ["bash", str(PREFLIGHT)], cwd=coord, env=dict(os.environ, FOREMAN_HOME=str(coord)),
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(res_mi_def.returncode, 0)
+                    self.assertIn("FAIL 1:", res_mi_def.stdout)
+
+            # (e) Once .foreman/state.md exists, ledger governs -> configured (stale bootstrap.json ignored).
+            _write_project_json(coord)
+            (coord / ".foreman" / "state.md").write_text("# ledger\n", encoding="utf-8")
+            bootstrap_path.write_text(json.dumps(bad_home), encoding="utf-8")
+            res_led, data_led = _run_probe(coord)
+            self.assertEqual(res_led.returncode, 0, res_led.stderr)
+            self.assertEqual(data_led["mode"], "configured")
+
+            # (d) project.json repo.github == TODO + linked app worktree whose origin matches bootstrap.repo
+            main_repo = Path(tmp) / "renamed-main"
+            main_repo.mkdir()
+            subprocess.run(["git", "-C", str(main_repo), "init", "-q"], check=True)
+            subprocess.run(
+                ["git", "-C", str(main_repo), "remote", "add", "origin", "https://github.com/example-org/todo-app.git"],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "git", "-C", str(main_repo),
+                    "-c", "user.name=tester", "-c", "user.email=tester@localhost",
+                    "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "init",
+                ],
+                check=True,
+            )
+            wt = Path(tmp) / "todo-wt"
+            subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "wt", str(wt)], check=True)
+            _write_project_json(wt, {"repo.github": "TODO owner/repo", "repo.path_patterns": ["unrelated-pattern"]})
+            (wt / ".foreman" / "bootstrap.json").write_text(
+                json.dumps({
+                    "repo": "example-org/todo-app",
+                    "coordinator_home": str(wt),
+                    "foreman_agent_id": "bot-wt",
+                    "bot_title": "Showrunner: todo-wt",
+                    "bound_at": "2027-01-01T00:00:00Z",
+                }),
+                encoding="utf-8",
+            )
+            res_wt_probe, data_wt_probe = _run_probe(wt)
+            self.assertEqual(res_wt_probe.returncode, 0, res_wt_probe.stderr)
+            self.assertEqual(data_wt_probe["mode"], "app_checkout")
+            res_wt_def = subprocess.run(
+                ["bash", str(PREFLIGHT)], cwd=wt, env=dict(os.environ, FOREMAN_HOME=str(wt)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_wt_def.returncode, 0)
+            self.assertIn("FAIL 1:", res_wt_def.stdout)
+            self.assertIn("is the app checkout", res_wt_def.stdout)
+
     def test_probe_handles_local_filesystem_paths_with_at_sign(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            for idx, origin_url in enumerate(("/tmp/team@site/repo", "file:///tmp/team@site/repo")):
+            for idx, origin_url in enumerate(("/tmp/team@site/repo", "file:///tmp/team@site/repo", "dir/team@site/repo")):
                 with self.subTest(origin=origin_url):
                     repo = Path(tmp) / f"local-{idx}"
                     repo.mkdir()
@@ -601,6 +697,11 @@ class InitProjectScriptTests(unittest.TestCase):
             f"https://memory.example.invalid/bank#{marker}",
             "https://memory.example.invalid:/bank",
             "https://memory.example.invalid:notaport/bank",
+            " https://memory.example.invalid/bank",
+            "https://memory.example.invalid/bank\t",
+            "https://bad..host/path",
+            "https://./path",
+            "https://-/path",
             "ftp://memory.example.invalid/bank",
         ]
         with tempfile.TemporaryDirectory() as tmp:
@@ -621,6 +722,19 @@ class InitProjectScriptTests(unittest.TestCase):
                     self.assertIn("redacted", combined)
                     for secret in ("test-user", "super-secret-token", marker, "notaport", bad_url):
                         self.assertNotIn(secret, combined)
+
+            # Valid bracketed IPv6 control succeeds.
+            ipv6_url = "https://[::1]:8443/bank"
+            res_ok = subprocess.run(
+                ["bash", str(INIT_PROJECT), "ipv6-ok", "--root", str(root), "--memory", "hindsight", "--memory-url-stdin"],
+                input=ipv6_url + "\n",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            data_ok = json.loads((root / "ipv6-ok" / ".foreman" / "project.json").read_text(encoding="utf-8"))
+            self.assertEqual(data_ok["memory"]["url"], ipv6_url)
 
     def test_rejects_invalid_names_and_retired_memory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -655,7 +769,10 @@ class FirstRunDocContractTests(unittest.TestCase):
         for token in (
             "--probe",
             "Receipt-only Turn-1 readiness check",
+            "before writing `.foreman/init-decisions.md` or any other file",
+            "bootstrap.foreman_agent_id",
             "defer Check 7 (tracker milestones) until tracker identity is confirmed",
+            "first authorized `status` pass when absent",
             "write nothing to `.dev.json`",
             "standalone `/dev`",
             "Showrunner: <name>",
@@ -667,6 +784,7 @@ class FirstRunDocContractTests(unittest.TestCase):
             self.assertIn(f"`{mode}`", preflight_md)
         self.assertIn("Receipt-only Turn-1 readiness check", preflight_md)
         self.assertIn("defer Check 7 until tracker identity is confirmed", preflight_md)
+        self.assertIn("bootstrap.repo", preflight_md)
         self.assertIn("in_git_repo", preflight_md)
         self.assertIn("is_linked_worktree", preflight_md)
         self.assertIn("bootstrap_agent_id", preflight_md)
@@ -678,6 +796,9 @@ class FirstRunDocContractTests(unittest.TestCase):
             "~/showrunner/<name>",
             "~/foreman/<name>",
             ".foreman/bootstrap.json",
+            "before writing `.foreman/init-decisions.md` or any other file",
+            "bootstrap.foreman_agent_id",
+            "Check 8 (missing ledger)",
             "bootstrap_agent_id",
             "A verified memory boundary is required before manual opening too",
             "Active-bot reconciliation",
@@ -700,6 +821,14 @@ class FirstRunDocContractTests(unittest.TestCase):
             "zero** orchestrator launches",
         ):
             self.assertIn(token, init_md, f"init.md missing contract token: {token}")
+
+        github_md = (SHOWRUNNER / "trackers" / "github.md").read_text(encoding="utf-8")
+        self.assertIn('"Showrunner status"', github_md)
+        self.assertIn('"Foreman status"', github_md)
+        self.assertIn("first authorized `status` pass", github_md)
+
+        init_sh = INIT_PROJECT.read_text(encoding="utf-8")
+        self.assertIn("verify memory isolation/exclusion for $DIR BEFORE opening it", init_sh)
 
         for token in (
             "Non-Traycer decline is stateless",
@@ -725,6 +854,7 @@ class FirstRunDocContractTests(unittest.TestCase):
         self.assertIn("~/foreman/<name>", install_skill_md)
         self.assertIn("Showrunner: <name>", install_skill_md)
         self.assertIn("Foreman: <name>", install_skill_md)
+        self.assertIn("before opening it manually", install_skill_md)
 
         self.assertIn("~/showrunner/<name>", install_md)
         self.assertIn("~/foreman/<name>", install_md)

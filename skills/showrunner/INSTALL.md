@@ -25,8 +25,8 @@ For an authorized Antigravity trial, verify discovery from the actual Traycer la
 ## Initializing a project folder
 
 1. `bash <installed-showrunner-dir>/scripts/init-project.sh <name>` (default `--memory none`). This creates `~/showrunner/<name>/` (legacy `~/foreman/<name>/` homes remain reused during `#243`'s alias window) with a `.foreman/project.json` skeleton (worked example: `examples/example.project.json`).
-2. Start a new Traycer chat with `~/showrunner/<name>` as its only workspace, title `Showrunner: <name>` (existing `Foreman: <name>` homes stay accepted during `#243`'s alias window), and run `/dev:showrunner init` (plugin install) or `/dev-showrunner init` (default manual install; `/showrunner init` is also accepted as an owner-intent alias). It asks for the project's details, validates, and seeds the ledger.
-3. Make sure `~/showrunner/**` (and legacy `~/foreman/**` if present) is excluded from legacy `claude-mem` settings if present on the machine.
+2. **Verify memory isolation/exclusion for `~/showrunner/<name>` (and legacy `~/foreman/<name>` if reused) before opening it manually** (make sure `~/showrunner/**` / `~/foreman/**` is excluded from legacy `claude-mem` settings if present, and confirm the active memory boundary is verified — never open an unverified coordinator home).
+3. Start a new Traycer chat with `~/showrunner/<name>` as its only workspace, title `Showrunner: <name>` (existing `Foreman: <name>` homes stay accepted during `#243`'s alias window), and run `/dev:showrunner init` (plugin install) or `/dev-showrunner init` (default manual install; `/showrunner init` is also accepted as an owner-intent alias). It asks for the project's details, validates, and seeds the ledger.
 
 ## Retiring a project's legacy `/foreman-start` loader (0.3.13)
 

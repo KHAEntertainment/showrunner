@@ -96,11 +96,42 @@ CREATED_DIR=1
 mkdir -- "$DIR/.foreman"
 
 printf '%s' "$MEMORY_URL" | python3 -I -c '
-import json, re, sys
+import ipaddress, json, re, sys
 from urllib.parse import urlsplit
 
 path, name, memory, orch_harness, orch_model, orch_workflow = sys.argv[1:7]
-memory_url = sys.stdin.read().strip()
+memory_url = sys.stdin.read()
+if memory_url.endswith("\r\n"):
+    memory_url = memory_url[:-2]
+elif memory_url.endswith("\n"):
+    memory_url = memory_url[:-1]
+
+def valid_hostname(netloc, host):
+    if netloc.startswith("["):
+        if "]" not in netloc:
+            return False
+        end = netloc.index("]")
+        ipv6_text = netloc[1:end]
+        tail = netloc[end + 1:]
+        if tail and not re.fullmatch(r":[0-9]+", tail):
+            return False
+        try:
+            ipaddress.IPv6Address(ipv6_text)
+        except ValueError:
+            return False
+        return True
+    if netloc.endswith(":") or "[" in netloc or "]" in netloc:
+        return False
+    try:
+        ipaddress.IPv4Address(host)
+        return True
+    except ValueError:
+        pass
+    if len(host) > 253 or host.startswith(".") or host.endswith("."):
+        return False
+    labels = host.split(".")
+    label_re = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+    return all(label_re.fullmatch(lbl) for lbl in labels)
 
 if memory == "hindsight":
     if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in memory_url) or "\\" in memory_url:
@@ -121,7 +152,7 @@ if memory == "hindsight":
     if p.username is not None or p.password is not None or "@" in p.netloc or "@" in p.path:
         print("memory URL must not embed credentials (redacted)", file=sys.stderr)
         sys.exit(1)
-    if p.netloc.endswith(":") or not re.fullmatch(r"[A-Za-z0-9.\-\[\]:]+", p.hostname):
+    if not valid_hostname(p.netloc, p.hostname):
         print("invalid memory URL (redacted)", file=sys.stderr)
         sys.exit(1)
 
@@ -158,6 +189,6 @@ cat <<TXT
 created $DIR
 next:
   1. When bootstrapped automatically by /dev:showrunner, Traycer opens and rebinds the Showrunner: $NAME bot here.
-  2. Manual fallback (only if pre-turn isolation cannot be verified): open a new Traycer chat with $DIR as its only workspace, then run /dev:showrunner init (or manual dev-showrunner skill).
+  2. Manual fallback (only when memory isolation/exclusion is verified for $DIR and automated pre-turn host rebind proof is absent): verify memory isolation/exclusion for $DIR BEFORE opening it, then open a new Traycer chat with $DIR as its only workspace and run /dev:showrunner init (or manual dev-showrunner skill).
 ${MEMLINE}
 TXT

@@ -103,8 +103,12 @@ try:
         if any(ord(c) < 32 or ord(c) == 127 for c in raw):
             sys.exit(1)
         cleaned = raw.split("?", 1)[0].split("#", 1)[0]
+        # Allow bare relative local paths where "/" precedes "@" (e.g. dir/team@site/repo).
         if "@" in cleaned:
-            sys.exit(1)
+            slash_idx = cleaned.find("/")
+            at_idx = cleaned.find("@")
+            if slash_idx == -1 or at_idx < slash_idx:
+                sys.exit(1)
         print(cleaned)
 except Exception:
     sys.exit(1)
@@ -151,7 +155,7 @@ if [ "$PROBE" -eq 1 ]; then
   [ -d "$FOREMAN_HOME/.foreman" ] && foreman_dir_present=1
 
   printf '%s' "$safe_origin" | python3 -I -c '
-import json, sys
+import json, os, re, sys
 
 (
     project_file,
@@ -208,7 +212,15 @@ def origin_matches_slug(origin_text, slug):
     lo_slug = slug.lower()
     return lo_origin == lo_slug or lo_origin.endswith("/" + lo_slug)
 
-if bootstrap_present:
+def valid_repo_slug(slug):
+    return isinstance(slug, str) and bool(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", slug)
+    )
+
+bootstrap_repo = ""
+# When .foreman/state.md does NOT exist yet, validate .foreman/bootstrap.json strictly.
+# Once .foreman/state.md exists, the ledger governs.
+if bootstrap_present and not ledger_present:
     try:
         with open(bootstrap_file, encoding="utf-8") as bf:
             bdata = json.load(bf)
@@ -221,11 +233,28 @@ if bootstrap_present:
         out["reason"] = "bootstrap.json root must be an object"
         emit()
     bid = bdata.get("foreman_agent_id")
+    if not isinstance(bid, str) or not bid.strip():
+        out["mode"] = "invalid_config"
+        out["reason"] = "bootstrap.json foreman_agent_id must be a non-empty string"
+        emit()
+    coord_home = bdata.get("coordinator_home")
+    if not isinstance(coord_home, str) or not coord_home.strip():
+        out["mode"] = "invalid_config"
+        out["reason"] = "bootstrap.json coordinator_home must be a non-empty string"
+        emit()
+    if os.path.realpath(coord_home) != os.path.realpath(here):
+        out["mode"] = "invalid_config"
+        out["reason"] = "bootstrap.json coordinator_home does not match current directory"
+        emit()
     brepo = bdata.get("repo")
-    if isinstance(bid, str) and bid:
-        out["bootstrap_agent_id"] = bid
-    if isinstance(brepo, str) and brepo:
+    if brepo not in (None, ""):
+        if not valid_repo_slug(brepo):
+            out["mode"] = "invalid_config"
+            out["reason"] = "bootstrap.json repo must be a valid owner/repo slug"
+            emit()
+        bootstrap_repo = brepo
         out["bootstrap_repo"] = brepo
+    out["bootstrap_agent_id"] = bid
 
 if not proj_present:
     if origin_status == "invalid":
@@ -284,12 +313,19 @@ if origin_status == "invalid":
     emit()
 
 slug = get("repo.github")
+confirmed_slug = slug if isinstance(slug, str) and slug and not has_todo(slug) else ""
+if bootstrap_repo and confirmed_slug and bootstrap_repo.lower() != confirmed_slug.lower():
+    out["mode"] = "invalid_config"
+    out["reason"] = f"bootstrap.json repo ({bootstrap_repo}) conflicts with project.json repo.github ({confirmed_slug})"
+    emit()
+effective_slug = confirmed_slug or bootstrap_repo
+
 if in_git_repo:
     # Always check origin slug independently of own-.git vs linked-worktree or repo.path_patterns.
-    if origin_status == "ok" and isinstance(slug, str) and slug and not has_todo(slug):
-        if origin_matches_slug(safe_origin, slug):
+    if origin_status == "ok" and effective_slug:
+        if origin_matches_slug(safe_origin, effective_slug):
             out["mode"] = "app_checkout"
-            out["reason"] = f"folder origin ({safe_origin}) matches repo.github ({slug})"
+            out["reason"] = f"folder origin ({safe_origin}) matches repo ({effective_slug})"
             emit()
     if not in_own_git:
         pats = get("repo.path_patterns")
@@ -341,6 +377,77 @@ out["reason"] = f"project.json and ledger complete for {label!r}"
 emit()
 ' "$PROJECT_FILE" "$BOOTSTRAP_FILE" "$label" "$here" "$FOREMAN_HOME" "$proj_present" "$ledger_present" "$bootstrap_present" "$foreman_dir_present" "$common" "$abs_common" "$in_own_git" "$is_linked_worktree" "$origin_status"
   exit $?
+fi
+
+# When .foreman/bootstrap.json exists and .foreman/state.md does NOT exist yet, validate bootstrap binding
+# and check any bootstrap.repo origin boundary before Check 0 exits early on TODO fields.
+# Once .foreman/state.md exists, the ledger governs.
+here_default="$(pwd -P)"
+BOOTSTRAP_REPO=""
+if [ -f "$BOOTSTRAP_FILE" ] && [ ! -f "$LEDGER_FILE" ]; then
+  b_verdict="$(python3 -I - "$BOOTSTRAP_FILE" "$PROJECT_FILE" "$here_default" <<'PY'
+import json, os, re, sys
+bf, pf, here = sys.argv[1:4]
+try:
+    bdata = json.load(open(bf, encoding="utf-8"))
+except Exception as e:
+    print(f"FAIL bootstrap.json is not valid JSON: {type(e).__name__}"); sys.exit(0)
+if not isinstance(bdata, dict):
+    print("FAIL bootstrap.json root must be an object"); sys.exit(0)
+bid = bdata.get("foreman_agent_id")
+if not isinstance(bid, str) or not bid.strip():
+    print("FAIL bootstrap.json foreman_agent_id must be a non-empty string"); sys.exit(0)
+ch = bdata.get("coordinator_home")
+if not isinstance(ch, str) or not ch.strip():
+    print("FAIL bootstrap.json coordinator_home must be a non-empty string"); sys.exit(0)
+if os.path.realpath(ch) != os.path.realpath(here):
+    print("FAIL bootstrap.json coordinator_home does not match current directory"); sys.exit(0)
+brepo = bdata.get("repo")
+if brepo not in (None, ""):
+    if not isinstance(brepo, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", brepo):
+        print("FAIL bootstrap.json repo must be a valid owner/repo slug"); sys.exit(0)
+    if os.path.isfile(pf):
+        try:
+            pdata = json.load(open(pf, encoding="utf-8"))
+        except Exception:
+            pdata = None
+        if isinstance(pdata, dict):
+            repo_obj = pdata.get("repo")
+            slug = repo_obj.get("github") if isinstance(repo_obj, dict) else None
+            if isinstance(slug, str) and slug and not slug.upper().startswith("TODO"):
+                if brepo.lower() != slug.lower():
+                    print(f"FAIL bootstrap.json repo ({brepo}) conflicts with project.json repo.github ({slug})"); sys.exit(0)
+    print(f"OK {brepo}")
+else:
+    print("OK")
+PY
+)"
+  case "$b_verdict" in
+    OK) ;;
+    "OK "*) BOOTSTRAP_REPO="${b_verdict#OK }" ;;
+    *)
+      failc 1 "${b_verdict#FAIL }"
+      printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
+      ;;
+  esac
+  if [ -n "$BOOTSTRAP_REPO" ]; then
+    b_common="$(git -C "$here_default" rev-parse --git-common-dir 2>/dev/null || true)"
+    if [ -n "$b_common" ]; then
+      b_origin="$(git -C "$here_default" remote get-url origin 2>/dev/null || true)"
+      if [ -n "$b_origin" ]; then
+        if ! b_safe="$(printf '%s' "$b_origin" | redact_origin)" || [ -z "$b_safe" ]; then
+          failc 1 "could not safely parse non-empty origin remote URL (redacted)"
+          printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
+        fi
+        b_lo_origin="$(printf '%s' "$b_safe" | tr '[:upper:]' '[:lower:]' | sed -e 's:/*$::' -e 's:\.git$::')"
+        b_lo_slug="$(printf '%s' "$BOOTSTRAP_REPO" | tr '[:upper:]' '[:lower:]')"
+        if case "$b_lo_origin" in "$b_lo_slug"|*"/$b_lo_slug") true ;; *) false ;; esac; then
+          failc 1 "the foreman folder is the app checkout (origin $b_safe is $BOOTSTRAP_REPO)"
+          printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
+        fi
+      fi
+    fi
+  fi
 fi
 
 # 0. Project config present, valid, complete, and named after this folder
