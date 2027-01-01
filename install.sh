@@ -96,7 +96,7 @@ usage() {
   printf '%s\n' \
     'Usage: ./install.sh [--lang en] [--config-dir DIR] [--target DIR] [--no-agents-link] [--dry-run] [--uninstall]' \
     '' \
-    'Installs dev and dev-readme-authoring. --target limits changes to dev only.' \
+    'Installs dev, dev-readme-authoring, and dev-showrunner. --target limits changes to dev only.' \
     '--uninstall backs up the installed skills and removes matching discovery links.' \
     '--lang en and --lang=en are accepted for compatibility; Chinese is not distributed.' \
     'A custom --target installs in isolation: it does not migrate legacy commands by default' \
@@ -104,7 +104,7 @@ usage() {
     '' \
     'The installed copy has its ${CLAUDE_SKILL_DIR} references replaced by its absolute path,' \
     'so harnesses other than Claude Code can resolve them.' \
-    'A default install links both skills under $HOME/.agents/skills so Codex and' \
+    'A default install links all three skills under $HOME/.agents/skills so Codex and' \
     'other harnesses discover the same copy. An existing real directory, file, or link to another' \
     'existing directory at that path is reported and left untouched; a link whose target no longer' \
     'exists is replaced. That guarantee assumes nothing else writes to that path during the install.' \
@@ -112,7 +112,7 @@ usage() {
     'path is refused. The link path is checked whenever link creation is enabled: a default install,' \
     'dry runs included, but not with --no-agents-link or an explicit --target. A relative --target' \
     'also checks the working directory. HOME is not checked on its own.' \
-    '--no-agents-link  do not create or touch either link.'
+    '--no-agents-link  do not create or touch any discovery link.'
 }
 
 while (($#)); do
@@ -200,7 +200,7 @@ if [[ "$(basename -- "$TARGET")" != "dev" ]]; then
 fi
 TARGET_PARENT="$(dirname -- "$TARGET")"
 SKILLS=(dev)
-if ((!TARGET_EXPLICIT)); then SKILLS+=(readme-authoring); fi
+if ((!TARGET_EXPLICIT)); then SKILLS+=(readme-authoring showrunner); fi
 # Keep the existing backup path for dev. Each companion has its own backup.
 skill_paths() {
   local name="$1"

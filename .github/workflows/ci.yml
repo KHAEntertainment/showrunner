@@ -39,6 +39,12 @@ jobs:
           bash -n scripts/verify.sh
       - name: Lint shell scripts
         run: shellcheck install.sh tests/test-install.sh tests/migration-scratch.sh scripts/check_plugin_root.sh scripts/verify.sh
+      # Lint vendored Showrunner runtime scripts separately so scripts/verify.sh
+      # (and its pinned argv assertions in tests/test_verify_script.py) stay unchanged.
+      - name: Check and lint Showrunner runtime scripts
+        run: |
+          bash -n skills/showrunner/scripts/*.sh
+          shellcheck skills/showrunner/scripts/*.sh
       # The PowerShell installer tests run only in release-gate.yml, so this
       # parse check is the only per-PR guard on install.ps1.
       - name: Check PowerShell syntax
