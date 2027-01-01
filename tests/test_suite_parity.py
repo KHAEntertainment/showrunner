@@ -15,7 +15,10 @@ class SuiteParityTests(unittest.TestCase):
     def test_plugin_layout(self):
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "dev")
-        self.assertCountEqual(manifest["skills"], ["./skills/dev", "./skills/readme-authoring"])
+        self.assertCountEqual(
+            manifest["skills"],
+            ["./skills/dev", "./skills/readme-authoring", "./skills/showrunner"],
+        )
         self.assertCountEqual(
             manifest["skills"], [f"./skills/{p.name}" for p in (ROOT / "skills").iterdir() if p.is_dir()]
         )

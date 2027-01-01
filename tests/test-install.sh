@@ -129,15 +129,16 @@ expect_file "$fresh/skills/dev/backends/traycer.md"
 expect_file "$fresh/skills/dev/agents/report-back.md"
 expect_file "$fresh/skills/dev/agents/reviewer.md"
 expect_file "$fresh/skills/dev/templates/DEV_STATE_TEMPLATE.md"
-for name in dev dev-readme-authoring; do
+for name in dev dev-readme-authoring dev-showrunner; do
   check_stamped_tree "$(cd -- "$fresh/skills" && pwd)/$name"
   [[ "$HOME/.agents/skills/$name" -ef "$fresh/skills/$name" ]] || fail "wrong link: $name"
 done
 bash "$INSTALLER" --config-dir "$fresh" --uninstall --dry-run >/dev/null
+expect_file "$fresh/skills/dev-showrunner/SKILL.md"
 expect_file "$fresh/skills/dev-readme-authoring/SKILL.md"
 expect_file "$fresh/skills/dev/SKILL.md"
 bash "$INSTALLER" --config-dir "$fresh" --uninstall >/dev/null
-for name in dev dev-readme-authoring; do
+for name in dev dev-readme-authoring dev-showrunner; do
   expect_absent "$fresh/skills/$name"
   [[ ! -L "$HOME/.agents/skills/$name" ]] || fail "dangling link after uninstall: $name"
 done
@@ -188,6 +189,7 @@ printf 'legacy\n' >"$isolated_config/commands/dev.md"
 bash "$INSTALLER" --config-dir "$isolated_config" --target "$isolated_target" >/dev/null
 expect_file "$isolated_target/SKILL.md"
 expect_absent "$TEST_ROOT/custom target/dev-readme-authoring"
+expect_absent "$TEST_ROOT/custom target/dev-showrunner"
 expect_file "$isolated_config/commands/dev.md"
 pass "explicit target does not migrate legacy command"
 
@@ -230,8 +232,9 @@ pass "idempotent rerun with previous-version backup"
 
 # Failure after backup must restore both existing Skill and legacy command.
 rollback="$TEST_ROOT/rollback config"
-mkdir -p "$rollback/skills/dev-readme-authoring"
+mkdir -p "$rollback/skills/dev-readme-authoring" "$rollback/skills/dev-showrunner"
 touch "$rollback/skills/dev-readme-authoring/old.txt"
+touch "$rollback/skills/dev-showrunner/old.txt"
 mkdir -p "$rollback/skills/dev" "$rollback/commands/dev"
 printf 'old skill\n' >"$rollback/skills/dev/old.txt"
 printf 'legacy entry\n' >"$rollback/commands/dev.md"
@@ -240,10 +243,11 @@ for fault in after-backup after-install; do
   if DEV_INSTALL_FAIL_AT="$fault" bash "$INSTALLER" --config-dir "$rollback" >/dev/null 2>&1; then fail "injected failure unexpectedly succeeded"; fi
   expect_file "$rollback/skills/dev/old.txt"
   expect_file "$rollback/skills/dev-readme-authoring/old.txt"
+  expect_file "$rollback/skills/dev-showrunner/old.txt"
   expect_file "$rollback/commands/dev.md"
   expect_file "$rollback/commands/dev/old-phase.md"
 done
-pass "rollback restores both skills after backup and after install"
+pass "rollback restores all three skills after backup and after install"
 
 # Symlink targets are refused without changing the link destination.
 symlink_case="$TEST_ROOT/symlink case"
@@ -345,10 +349,12 @@ mkdir -p "$dirty_deletion_source"
 cp -R -- "$REPO_DIR/." "$dirty_deletion_source/repo"
 rm -- "$dirty_deletion_source/repo/skills/dev/phases/phase5.md"
 rm -- "$dirty_deletion_source/repo/skills/readme-authoring/scripts/readme_check.py"
+rm -- "$dirty_deletion_source/repo/skills/showrunner/runtime-compatibility.md"
 dirty_deletion_target="$TEST_ROOT/dirty-deletion target"
 bash "$dirty_deletion_source/repo/install.sh" --config-dir "$dirty_deletion_target" --lang en >/dev/null
 expect_file "$dirty_deletion_target/skills/dev/phases/phase5.md"
 expect_file "$dirty_deletion_target/skills/dev-readme-authoring/scripts/readme_check.py"
+expect_file "$dirty_deletion_target/skills/dev-showrunner/runtime-compatibility.md"
 pass "uncommitted deletion of a tracked file does not block installing the committed tree"
 
 # The other side of that fix: a file *actually* missing from the committed
@@ -675,7 +681,9 @@ ln -s -- "$TEST_ROOT/optout other" "$optout_kept_home/.agents/skills/dev"
 HOME="$optout_kept_home" bash "$INSTALLER" --config-dir "$TEST_ROOT/optout kept config" --no-agents-link >/dev/null
 [[ "$(readlink -- "$optout_kept_home/.agents/skills/dev")" == "$TEST_ROOT/optout other" ]] || fail "--no-agents-link touched an existing link"
 expect_file "$TEST_ROOT/optout config/skills/dev-readme-authoring/SKILL.md"
+expect_file "$TEST_ROOT/optout config/skills/dev-showrunner/SKILL.md"
 [[ ! -L "$optout_home/.agents/skills/dev-readme-authoring" ]] || fail "unexpected companion link"
+[[ ! -L "$optout_home/.agents/skills/dev-showrunner" ]] || fail "unexpected showrunner link"
 pass "--no-agents-link creates and touches nothing"
 
 # Link: an explicit --target is an isolated install; dry run never links.

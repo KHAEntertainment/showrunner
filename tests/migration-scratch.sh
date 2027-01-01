@@ -139,7 +139,8 @@ assert_single_active() {
     check "$s" "plugin.json names the plugin dev" \
         python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1] + "/.claude-plugin/plugin.json"))["name"] == "dev" else 1)' "$path"
     check "$s" "README skill installed" test -f "$path/skills/readme-authoring/SKILL.md"
-    check "$s" "both skills match $EXPECT_TAG" diff -r "$base/ref/skills" "$path/skills"
+    check "$s" "Showrunner skill installed" test -f "$path/skills/showrunner/SKILL.md"
+    check "$s" "all three skills match $EXPECT_TAG" diff -r "$base/ref/skills" "$path/skills"
     check "$s" "only $NEW_MARKETPLACE is configured (got $(marketplace_names))" test "$(marketplace_names)" = "$NEW_MARKETPLACE"
     check "$s" "settings.json holds no $OLD_ID key" settings_lacks "$OLD_ID"
 }

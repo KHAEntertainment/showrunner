@@ -698,7 +698,7 @@ class ListedSkillsTests(unittest.TestCase):
 
     PLUGIN_JSON = (
         '{"name": "dev", "version": "0.0.0", '
-        '"skills": ["./skills/dev", "./skills/readme-authoring"]}'
+        '"skills": ["./skills/dev", "./skills/readme-authoring", "./skills/showrunner"]}'
     )
 
     def setUp(self) -> None:
@@ -708,6 +708,7 @@ class ListedSkillsTests(unittest.TestCase):
 
         shutil.copytree(SKILL, self.root / "skills" / "dev")
         shutil.copytree(ROOT / "skills" / "readme-authoring", self.root / "skills" / "readme-authoring")
+        shutil.copytree(ROOT / "skills" / "showrunner", self.root / "skills" / "showrunner")
         (self.root / "scripts").mkdir(parents=True)
         shutil.copy(VALIDATOR, self.root / "scripts" / "validate_skill.py")
         shutil.copy(PROJECT_CONTEXT, self.root / "PROJECT_CONTEXT.md")
@@ -718,6 +719,7 @@ class ListedSkillsTests(unittest.TestCase):
 
         self.skill_dir = self.root / "skills" / "dev"
         self.readme_dir = self.root / "skills" / "readme-authoring"
+        self.showrunner_dir = self.root / "skills" / "showrunner"
 
     def run_validator(self, skill_dir: Path | None = None) -> subprocess.CompletedProcess[str]:
         target = skill_dir if skill_dir is not None else self.skill_dir
@@ -781,6 +783,15 @@ class ListedSkillsTests(unittest.TestCase):
         self.assertEqual(1, completed.returncode)
         self.assertIn(
             "skills/readme-authoring missing required file: assets/README-template.md",
+            completed.stderr,
+        )
+
+    def test_showrunner_required_file_missing_fails(self) -> None:
+        (self.showrunner_dir / "runtime-compatibility.md").unlink()
+        completed = self.run_validator()
+        self.assertEqual(1, completed.returncode)
+        self.assertIn(
+            "skills/showrunner missing required file: runtime-compatibility.md",
             completed.stderr,
         )
 
