@@ -83,8 +83,8 @@ If needed, run `claude plugin marketplace add KHAEntertainment/marketplace`
 before step 2. After uninstalling the old ID, remove only its retired catalog
 with `claude plugin marketplace remove khaentertainment-dev-skill`.
 
-Need an air-gapped machine, an isolated evaluation target, or a lead on Codex
-or OpenCode? See [Manual installation](#manual-installation).
+Need an air-gapped machine, an isolated evaluation target, or a lead on Codex,
+OpenCode, or Antigravity? See [Manual installation](#manual-installation).
 
 ## Invocation
 
@@ -118,8 +118,8 @@ Issue-to-PR intent does not activate the Skill.
 
 The plugin above is the recommended path. Install manually when evaluating a change
 against an isolated target, on a machine that cannot reach the marketplace, or
-when the lead will run from Codex or OpenCode (see
-[Running the lead from Codex or OpenCode](backends.md#running-the-lead-from-codex-or-opencode)).
+when the lead will run from Codex, OpenCode, or Antigravity (see
+[Running the lead from Codex, OpenCode, or Antigravity](backends.md#running-the-lead-from-codex-opencode-or-antigravity)).
 
 Run every command in this section from the root of a clone of this repository.
 
@@ -131,6 +131,11 @@ replacement so the README skill can run its own `scripts/readme_check.py`.
 | --- | --- | --- |
 | `/dev` or `/dev:dev` | `~/.claude/skills/dev` | `~/.agents/skills/dev` |
 | `/dev:readme-authoring` | `~/.claude/skills/dev-readme-authoring` | `~/.agents/skills/dev-readme-authoring` |
+
+Codex and Antigravity (`antigravity`, Traycer chat/GUI) discover the stamped
+`~/.agents/skills/dev` link created by a default manual install. Antigravity
+runs with `H1`'s ledger-checkpoint fallback (`continuity: fallback`); no
+`KHAEntertainment/handoff` plugin exists for Antigravity.
 
 ### Running both at once
 

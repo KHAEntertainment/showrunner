@@ -312,21 +312,59 @@ class BackendContractTests(unittest.TestCase):
             "--branch",
             "--workspace-entry",
             "--surface gui",
+            "forbidden retired flag",
             "agent create",
             "agent send",
             "--expect-reply",
-            "agent inbox",
             "agent transcript",
             "agent stop",
             "agent archive",
             "response ID",
-            "cursor/page",
+            "5 re-reads",
+            "120 seconds",
             "--carry-uncommitted",
         )
         for token in required:
             self.assertIn(token, adapter)
         self.assertIn("must never use `--carry-uncommitted`", adapter)
         self.assertIn("Codex/OpenCode", adapter)
+
+    def test_traycer2_no_executable_retired_commands_or_supervised_default(self) -> None:
+        """Issue #274: retired Traycer 1.x invocations must not remain executable,
+        and PROJECT_CONTEXT_TEMPLATE.md must not default to removed modes."""
+        adapter = self.read("backends/traycer.md")
+        def normalize_cmd(text: str) -> str:
+            return re.sub(r"\s+", " ", re.sub(r"\\\s*\n", " ", text))
+
+        for block in re.findall(r"```[^\n]*\n(.*?)```", adapter, flags=re.DOTALL):
+            normalized = normalize_cmd(block)
+            self.assertIsNone(re.search(r"\bagent\s+inbox\b", normalized))
+            self.assertIsNone(re.search(r"\bagent\s+create\b.*?--surface\b", normalized))
+        normalized_adapter = normalize_cmd(adapter)
+        self.assertIsNone(re.search(r"traycer_cli\.py\s+agent\s+inbox\b", normalized_adapter))
+        self.assertIsNone(
+            re.search(r"traycer_cli\.py\s+agent\s+create\b[^`]*?--surface\b", normalized_adapter)
+        )
+        self.assertIn("forbidden retired flag", adapter)
+        for token in (
+            "traycer_create_bot",
+            "traycer_create_worker",
+            "`full_access`",
+            "`auto`",
+            "auto_accept_edits",
+            "`ambient`",
+            "profile_source: traycer_ambient_default",
+            "git rev-parse --git-common-dir",
+            "~/.traycer",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, adapter)
+        template = self.read("templates/PROJECT_CONTEXT_TEMPLATE.md")
+        self.assertIsNone(
+            re.search(r'permission_mode\s*:\s*["\']?(?:supervised|auto_accept_edits)["\']?', template)
+        )
+        self.assertIn("`ambient`", template)
+        self.assertIn("profile_source: traycer_ambient_default", template)
 
     def test_route_precedence_validation_and_last_used(self) -> None:
         adapter = self.read("backends/traycer.md")
@@ -1766,8 +1804,8 @@ class BackendContractTests(unittest.TestCase):
         self.assertIn("outranks the guide in the adapter's resolution order", policy)
         self.assertIn(
             "the lead runs on the harness that invokes `/dev`: Claude Code on "
-            "either backend, or Codex or OpenCode under the Traycer backend "
-            "only (ADR-013).",
+            "either backend, or Codex, OpenCode, or Antigravity under the "
+            "Traycer backend only (ADR-013).",
             policy,
         )
         # The retired Claude-only wording must not come back (Issue #90).
@@ -2472,7 +2510,7 @@ class SuppliedIdentityContractTests(unittest.TestCase):
         ):
             with self.subTest(step=step):
                 self.assertIn(f"{WRAPPER_ROUTE} {step}", adapter)
-        for step in ("agent inbox", "agent transcript", "agent stop", "agent archive"):
+        for step in ("agent transcript", "agent stop", "agent archive"):
             with self.subTest(step=step):
                 self.assertIn(step, adapter)
         self.assertIn("means that route", adapter)
@@ -2758,7 +2796,7 @@ class MultiHarnessContractTests(unittest.TestCase):
         )
 
     def test_adr_013_pinned_heading_and_decision_in_architecture(self) -> None:
-        """Issue #90: ADR-013 must keep its heading and its scope sentence."""
+        """Issue #90 / #274: ADR-013 must keep its heading, scope sentence, and Antigravity amendment."""
         architecture = self.read("docs/architecture.md")
         self.assertIn(
             "## ADR-013 — Non-Claude leads run the same payload under the Traycer backend",
@@ -2769,6 +2807,14 @@ class MultiHarnessContractTests(unittest.TestCase):
             "**under the Traycer backend only**",
             architecture,
         )
+        for token in (
+            "Antigravity (`antigravity`, Traycer chat/GUI)",
+            "`backend_source: detected`",
+            "`continuity: fallback`",
+            "pending WP-4",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, architecture)
 
     def test_capability_checklist_subsection_in_contract(self) -> None:
         """Issue #58: all four checklist items and the pinned remedy sentence
@@ -2832,9 +2878,9 @@ class RecoverySpecificationExamples(unittest.TestCase):
     `SwapTimeEvidenceTests`, so the model and the prose cannot drift apart
     silently. If a shipped reducer is ever added, point these at it.
 
-    The model follows the prose strictly: exactly two bounded inbox reads
-    (the new lead's own and the one for `dispatched_by`) and a response ID that
-    matches in full, never as a substring or prefix.
+    The model follows the prose strictly: exactly two bounded transcript reads
+    (`new_lead_read` for the new lead and `prev_lead_read` for `dispatched_by`)
+    and a response ID that matches in full, never as a substring or prefix.
     """
 
     LANE = "lane-agent-1"
@@ -2842,7 +2888,6 @@ class RecoverySpecificationExamples(unittest.TestCase):
     NEW_LEAD = "new-lead-2"
     RESPONSE_ID = "637a6bab-ca78-4b93-85cd-cac46f64a67d"
     DISPATCHED_AT = 100
-    INBOX_READS = 2  # traycer.md condition 2: "Both inbox reads"
 
     def read(self, relative: str) -> str:
         return (SKILL / relative).read_text(encoding="utf-8")
@@ -2871,51 +2916,55 @@ class RecoverySpecificationExamples(unittest.TestCase):
     def recover(
         self,
         *,
-        inbox,
-        transcript=(),
-        transcript_termination="completed",
+        new_lead_read,
+        prev_lead_read=None,
         dispatched_by="old-lead-1",
         current_lead="new-lead-2",
         all_sections=True,
     ):
-        """Classify a lane on recovery, as `traycer.md` states the rule.
+        """Classify a lane on recovery, as `traycer.md` states the Traycer 2.0 rule.
 
-        `inbox` is a list of (termination, correlated) reads; `transcript` is a
-        list of (sender, sent_at, body) messages from the previous lead's
-        session.
+        `new_lead_read` is `(termination, correlated)` for the new lead's bounded
+        transcript read. `prev_lead_read` is `None` (not performed) or
+        `(termination, messages)` for the previous lead's `<dispatched_by>`
+        bounded transcript read, where each message is `(sender, sent_at, body)`.
         """
         rows = self.ledger_rows()
-        for termination, correlated in inbox:
-            if correlated:
-                return self.derive(True, termination, all_sections, rows)
-        cut = [t for t, _ in inbox if t != "completed"]
-        if cut:
-            return self.derive(False, cut[0], all_sections, rows)
+        new_termination, new_correlated = new_lead_read
+        if new_correlated:
+            return self.derive(True, new_termination, all_sections, rows)
+        if new_termination != "completed":
+            return self.derive(False, new_termination, all_sections, rows)
         absent = self.derive(False, "completed", all_sections, rows)
         if not dispatched_by or dispatched_by == current_lead:
             return absent
-        if len(inbox) != self.INBOX_READS:
-            # condition 2 needs BOTH bounded inbox reads to have ended
-            # `completed`; with fewer the swap rule is never consulted.
+        if prev_lead_read is None:
+            # condition 2 needs BOTH bounded transcript reads; without the
+            # previous lead's read the swap rule is never consulted.
             return absent
+        prev_termination, prev_messages = prev_lead_read
         qualifying = [
             m
-            for m in transcript
+            for m in prev_messages
             if m[0] == self.LANE and m[1] > self.DISPATCHED_AT and self.names_response_id(m[2])
         ]
-        if transcript_termination != "completed":
-            return self.derive(bool(qualifying), transcript_termination, all_sections, rows)
+        if prev_termination != "completed":
+            return self.derive(bool(qualifying), prev_termination, all_sections, rows)
         if not qualifying:
             return absent
         return self.derive(True, "completed", all_sections, rows)
 
     def names_response_id(self, body: str) -> bool:
-        """traycer.md condition 3: the id appears "verbatim and in full".
+        """traycer.md condition 3: the id appears verbatim and in full on the
+        first non-empty line of the report body (e.g. `Response ID: <id>`).
 
-        A prefix, a different id, or the id inside a longer token does not
-        match.
+        A prefix, a different id, the id inside a longer token, or an id
+        appearing only on a later line does not match.
         """
-        return self.RESPONSE_ID in re.split(r"[^0-9A-Za-z-]+", body)
+        first_line = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        return bool(
+            re.fullmatch(rf"(?:Response ID:\s*)?{re.escape(self.RESPONSE_ID)}", first_line)
+        )
 
     def report(self, body_extra: str = "") -> tuple[str, int, str]:
         return (self.LANE, self.DISPATCHED_AT + 5, f"Response ID: {self.RESPONSE_ID}\n{body_extra}")
@@ -2928,103 +2977,118 @@ class RecoverySpecificationExamples(unittest.TestCase):
     # -- behaviour of the rule ----------------------------------------------
 
     def test_the_rule_accepts_only_the_narrow_swap_evidence(self) -> None:
-        both_empty = [("completed", False), ("completed", False)]
-        self.assertEqual(self.COMPLETE, self.recover(inbox=both_empty, transcript=[self.report()]))
+        empty_new = ("completed", False)
+        prev = ("completed", [self.report()])
+        self.assertEqual(self.COMPLETE, self.recover(new_lead_read=empty_new, prev_lead_read=prev))
         # all sections absent from the transcript message: the unchanged shape rule applies
         self.assertEqual(
             self.MALFORMED,
-            self.recover(inbox=both_empty, transcript=[self.report()], all_sections=False),
+            self.recover(new_lead_read=empty_new, prev_lead_read=prev, all_sections=False),
         )
 
     def test_every_missing_condition_stays_absent(self) -> None:
-        both_empty = [("completed", False), ("completed", False)]
+        empty_new = ("completed", False)
         good = self.report()
         cases = {
-            "no transcript message": dict(transcript=[]),
+            "no transcript message": dict(prev_lead_read=("completed", [])),
             "wrong sender (previous lead quotes the id)": dict(
-                transcript=[(self.OLD_LEAD, 105, good[2])]
+                prev_lead_read=("completed", [(self.OLD_LEAD, 105, good[2])])
             ),
             "sent before the recorded dispatch": dict(
-                transcript=[(self.LANE, self.DISPATCHED_AT, good[2])]
+                prev_lead_read=("completed", [(self.LANE, self.DISPATCHED_AT, good[2])])
             ),
             "response id prefix only": dict(
-                transcript=[(self.LANE, 105, f"Response ID: {self.RESPONSE_ID[:8]}")]
+                prev_lead_read=("completed", [(self.LANE, 105, f"Response ID: {self.RESPONSE_ID[:8]}")])
             ),
             "different response id": dict(
-                transcript=[(self.LANE, 105, "Response ID: 00000000-0000-0000-0000-000000000000")]
+                prev_lead_read=(
+                    "completed",
+                    [(self.LANE, 105, "Response ID: 00000000-0000-0000-0000-000000000000")],
+                )
             ),
             "no swap: same lead resuming": dict(
-                transcript=[good], current_lead=self.OLD_LEAD
+                prev_lead_read=("completed", [good]), current_lead=self.OLD_LEAD
             ),
-            "ledger has no dispatched_by": dict(transcript=[good], dispatched_by=None),
+            "ledger has no dispatched_by": dict(
+                prev_lead_read=("completed", [good]), dispatched_by=None
+            ),
         }
         for name, kwargs in cases.items():
             with self.subTest(name):
-                self.assertEqual(self.ABSENT, self.recover(inbox=both_empty, **kwargs))
+                self.assertEqual(self.ABSENT, self.recover(new_lead_read=empty_new, **kwargs))
 
-    def test_one_inbox_read_does_not_satisfy_the_swap_rule(self) -> None:
+    def test_one_transcript_read_does_not_satisfy_the_swap_rule(self) -> None:
         # traycer.md condition 2 names two reads: the new lead's own and the
-        # one for `dispatched_by`. A single read cannot show that both ended
-        # `completed` with no correlated reply, so a qualifying transcript
-        # message must not be accepted.
+        # one for `dispatched_by`. Without the previous lead's bounded
+        # transcript read, the swap rule is never consulted.
         good = self.report()
-        one_read = [("completed", False)]
-        self.assertEqual(self.ABSENT, self.recover(inbox=one_read, transcript=[good]))
-        both_reads = one_read * self.INBOX_READS
-        self.assertEqual(self.COMPLETE, self.recover(inbox=both_reads, transcript=[good]))
+        empty_new = ("completed", False)
+        self.assertEqual(self.ABSENT, self.recover(new_lead_read=empty_new, prev_lead_read=None))
+        self.assertEqual(
+            self.COMPLETE,
+            self.recover(new_lead_read=empty_new, prev_lead_read=("completed", [good])),
+        )
 
     def test_the_response_id_must_match_in_full_not_as_a_substring(self) -> None:
-        both_empty = [("completed", False), ("completed", False)]
+        empty_new = ("completed", False)
         near_misses = {
             "id with a suffix": f"Response ID: {self.RESPONSE_ID}0",
             "id with a prefix": f"Response ID: 0{self.RESPONSE_ID}",
             "id embedded in a longer token": f"Response ID: x{self.RESPONSE_ID}x",
             "leading eight characters only": f"Response ID: {self.RESPONSE_ID[:8]}",
             "trailing characters cut off": f"Response ID: {self.RESPONSE_ID[:-1]}",
+            "missing first-line id (quoted only in body)": f"## Outputs\nQuoted {self.RESPONSE_ID} in evidence",
+            "wrong first-line id (expected quoted in body)": (
+                "Response ID: 00000000-0000-0000-0000-000000000000\n"
+                f"## Evidence\nRelated to {self.RESPONSE_ID}"
+            ),
+            "expected id with trailing text on line 1": f"thread {self.RESPONSE_ID}, done",
         }
         for name, body in near_misses.items():
             with self.subTest(name):
                 self.assertEqual(
                     self.ABSENT,
-                    self.recover(inbox=both_empty, transcript=[(self.LANE, 105, body)]),
+                    self.recover(
+                        new_lead_read=empty_new,
+                        prev_lead_read=("completed", [(self.LANE, 105, body)]),
+                    ),
                 )
-        # the exact id, anywhere in the message, still counts
+        # the exact id on the first non-empty line passes
         self.assertEqual(
             self.COMPLETE,
             self.recover(
-                inbox=both_empty,
-                transcript=[(self.LANE, 105, f"thread {self.RESPONSE_ID}, done")],
+                new_lead_read=empty_new,
+                prev_lead_read=("completed", [(self.LANE, 105, f"Response ID: {self.RESPONSE_ID}\n## Outputs\ndone")]),
             ),
         )
 
     def test_a_cut_read_stays_truncated_and_is_never_upgraded(self) -> None:
         good = self.report()
         for termination in ("stalled", "page_cap", "time_bound"):
-            for inbox in (
-                [(termination, False), ("completed", False)],
-                [("completed", False), (termination, False)],
-            ):
-                with self.subTest(termination=termination, inbox=inbox):
-                    self.assertEqual(
-                        self.TRUNCATED, self.recover(inbox=inbox, transcript=[good])
-                    )
-        # a transcript read that did not end `completed` cannot establish absence
-        for termination in ("stalled", "time_bound"):
-            for transcript in ([], [good]):
-                with self.subTest(transcript_termination=termination, found=bool(transcript)):
+            # cut new lead read never consults the swap rule
+            with self.subTest(read="new_lead", termination=termination):
+                self.assertEqual(
+                    self.TRUNCATED,
+                    self.recover(
+                        new_lead_read=(termination, False),
+                        prev_lead_read=("completed", [good]),
+                    ),
+                )
+            # cut previous lead transcript read cannot establish absence or completion
+            for messages in ([], [good]):
+                with self.subTest(read="prev_lead", termination=termination, found=bool(messages)):
                     self.assertEqual(
                         self.TRUNCATED,
                         self.recover(
-                            inbox=[("completed", False), ("completed", False)],
-                            transcript=transcript,
-                            transcript_termination=termination,
+                            new_lead_read=("completed", False),
+                            prev_lead_read=(termination, messages),
                         ),
                     )
 
     def test_the_non_swap_path_is_the_unchanged_mapping(self) -> None:
         # With no lead change the rule is never consulted, whatever the
-        # previous lead's transcript holds. Every inbox outcome maps exactly as
-        # the ledger's table says; a drifted table fails here and in the
+        # previous lead's transcript holds. Every new-lead outcome maps exactly
+        # as the ledger's table says; a drifted table fails here and in the
         # exact-pairings test.
         rows = self.ledger_rows()
         self.assertEqual(list(REPORT_BACK_DERIVATION), rows)
@@ -3034,13 +3098,20 @@ class RecoverySpecificationExamples(unittest.TestCase):
                 for all_sections in (False, True):
                     with self.subTest(termination=termination, correlated=correlated, all=all_sections):
                         got = self.recover(
-                            inbox=[(termination, correlated)],
-                            transcript=planted,
+                            new_lead_read=(termination, correlated),
+                            prev_lead_read=("completed", planted),
                             current_lead=self.OLD_LEAD,
                             all_sections=all_sections,
                         )
                         self.assertEqual(self.derive(correlated, termination, all_sections, rows), got)
-        self.assertEqual(self.ABSENT, self.recover(inbox=[("completed", False)], transcript=planted, current_lead=self.OLD_LEAD))
+        self.assertEqual(
+            self.ABSENT,
+            self.recover(
+                new_lead_read=("completed", False),
+                prev_lead_read=("completed", planted),
+                current_lead=self.OLD_LEAD,
+            ),
+        )
 
 class SwapTimeEvidenceTests(unittest.TestCase):
     """Issue #97: the prose that states which evidence satisfies report-back
@@ -3066,15 +3137,18 @@ class SwapTimeEvidenceTests(unittest.TestCase):
         swap = " ".join(self.read("backends/traycer.md").split())
         for token in (
             "**Swap-time evidence (after a lead change only).**",
+            "the NDJSON transcript stream ends cleanly (`completed`)",
+            "records `truncated` (never `absent`)",
             "A worker entry with no `dispatched_by` fails this condition",
-            "Both inbox reads ended `completed` with no correlated reply",
+            "Both transcript reads ended `completed` with no correlated reply in the new lead's transcript",
             "A read that ended `stalled`, `page_cap`, or `time_bound` stays `truncated`",
             "the swap rule never upgrades a truncated read",
             "comes from the lane's recorded `agent_id`",
             "was sent after the recorded `dispatched_at`",
-            "That is the new lead's own bounded inbox read and the bounded `agent inbox --agent-id <dispatched_by> --json` read.",
-            "contains the recorded `communication_response_id` verbatim and in full",
-            "a prefix, a different id, or a paraphrase does not match",
+            "That is the new lead's own bounded `agent transcript --agent-id <lead-agent-id> --json` read and the bounded `agent transcript --agent-id <dispatched_by> --json` read.",
+            "on the **first non-empty line** of the report body",
+            "verbatim and in full; a prefix, a different id, or a paraphrase does not match",
+            "an ID appearing only later in the body or alongside a wrong first-line `Response ID` does not match",
             "A message from any other agent that quotes the id",
             "never qualifies",
             "No qualifying message with a `completed` stream stays `absent`",
@@ -3101,7 +3175,7 @@ class SwapTimeEvidenceTests(unittest.TestCase):
         swap = document.index("**Swap-time evidence (after a lead change only).**")
         self.assertLess(absent, swap)
         self.assertIn(
-            "an inbox read that ended `completed` with no correlated reply, and would therefore record `absent`, consults the swap-time evidence rule below",
+            "an observation read that ended `completed` with no correlated reply, and would therefore record `absent`, consults the swap-time evidence rule below",
             document,
         )
         self.assertIn(
