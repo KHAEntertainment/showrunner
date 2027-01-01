@@ -122,9 +122,9 @@ Staged rule (owner, 2026-10-07):
 
 | Stage | When | The orchestrator does |
 |---|---|---|
-| **Armed** | Second compaction, or day 7 | Tells the foreman. Opens no new lanes, files no new issues. Finishes what is in flight. Starts the packet draft. |
+| **Armed** | Second context reset (compaction or context-resetting seat swap), or day 7 (a context-preserving switch counts zero) | Tells the foreman. Opens no new lanes, files no new issues. Finishes what is in flight. Starts the packet draft. |
 | **Retire** | Next clean point after arming; or exit criteria all have evidence; or the owner or foreman says so | Writes the packet and hands off. |
-| **Hard stop** | Fourth compaction, or day 10 | Retires at once; in-flight lanes are handed over in packet section 3b. |
+| **Hard stop** | Fourth context reset (compaction or context-resetting seat swap), or day 10 (a context-preserving switch counts zero) | Retires at once; in-flight lanes are handed over in packet section 3b. |
 
 **Clean point:** no worker lane mid-implementation (every dispatched lane has reported back or is parked with its state recorded), no PR between approved and merged, no shared surface held, no unconsumed grant (0.3.7), no production step between backup and verification. A review round counts as in flight until its verdict is recorded.
 

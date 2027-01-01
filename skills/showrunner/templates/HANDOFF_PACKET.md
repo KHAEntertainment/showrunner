@@ -14,7 +14,7 @@ The shape is lifted from session handoffs that already worked in the first proje
 
 | Rule | Detail |
 | --- | --- |
-| **When** (staged rule, 2026-10-07) | **Armed** at the second compaction or day 7: tell the foreman, open no new lanes, file no new issues, finish what is in flight, start this packet as a draft. **Retire** at the next clean point after arming, when exit criteria all have evidence, or when the owner or foreman says so: finish the packet and hand off. **Hard stop** at the fourth compaction or day 10: write and hand off at once, in-flight lanes in 3b. A clean point means no lane mid-implementation, no PR between approved and merged, no shared surface held, no unconsumed grant (0.3.7), no production step between backup and verification; a review round is in flight until its verdict is recorded. |
+| **When** (staged rule, 2026-10-07) | **Armed** at the second context reset (compaction or context-resetting seat swap; a context-preserving switch counts zero) or day 7: tell the foreman, open no new lanes, file no new issues, finish what is in flight, start this packet as a draft. **Retire** at the next clean point after arming, when exit criteria all have evidence, or when the owner or foreman says so: finish the packet and hand off. **Hard stop** at the fourth context reset (compaction or context-resetting seat swap) or day 10: write and hand off at once, in-flight lanes in 3b. A clean point means no lane mid-implementation, no PR between approved and merged, no shared surface held, no unconsumed grant (0.3.7), no production step between backup and verification; a review round is in flight until its verdict is recorded. |
 | **Where** | `<artifacts_root>/handoffs/<milestone-slug>-<agent-id-prefix>/index.md`. Link it from the charter's section 9. |
 | **Evidence, not memory** | Every "done" claim in section 2 carries a PR number, commit, tracker state, or query result that the successor can re-check. A claim without evidence goes in section 3 as "in play", not in section 2. |
 | **Rulings flushed first** | Before writing section 5, confirm every ruling received this session is already in the charter's section 7 and as a tracker comment. Section 5 is a copy for convenience, not the record. |
@@ -42,7 +42,7 @@ title: "Handoff: M<N> <milestone short name> · agent <id prefix> · <YYYY-MM-DD
 
 # Handoff: M<N> <milestone short name>
 
-Agent `<full id>` · Responsibility "<charter role>" · Opened <date> · Armed <date or —> because: <second compaction / day 7 / —> · Retiring <date> because: <clean point after arming / exit criteria / hard stop: fourth compaction or day 10 / owner / foreman>
+Agent `<full id>` · Responsibility "<charter role>" · Opened <date> · Armed <date or —> because: <second context reset (compaction or context-resetting seat swap) / day 7 / —> · Retiring <date> because: <clean point after arming / exit criteria / hard stop: fourth context reset or day 10 / owner / foreman>
 
 **Read first:** [charter](<relative link>). This packet assumes it.
 

@@ -683,7 +683,7 @@ HOME="$optout_kept_home" bash "$INSTALLER" --config-dir "$TEST_ROOT/optout kept 
 expect_file "$TEST_ROOT/optout config/skills/dev-readme-authoring/SKILL.md"
 expect_file "$TEST_ROOT/optout config/skills/dev-showrunner/SKILL.md"
 [[ ! -L "$optout_home/.agents/skills/dev-readme-authoring" ]] || fail "unexpected companion link"
-[[ ! -L "$optout_home/.agents/skills/dev-showrunner" ]] || fail "unexpected showrunner link"
+[[ ! -e "$optout_kept_home/.agents/skills/dev-showrunner" && ! -L "$optout_kept_home/.agents/skills/dev-showrunner" ]] || fail "unexpected showrunner link"
 pass "--no-agents-link creates and touches nothing"
 
 # Link: an explicit --target is an isolated install; dry run never links.

@@ -921,7 +921,7 @@ try {
     Assert-Path (Join-Path $testRoot "optout config\skills\dev-readme-authoring\SKILL.md")
     Assert-Path (Join-Path $testRoot "optout config\skills\dev-showrunner\SKILL.md")
     Assert-Absent (Join-Path $optoutHome ".agents\skills\dev-readme-authoring")
-    Assert-Absent (Join-Path $optoutHome ".agents\skills\dev-showrunner")
+    Assert-Absent (Join-Path $optoutKeptHome ".agents\skills\dev-showrunner")
     Pass "-NoAgentsLink creates and touches nothing"
 
     # Link: an explicit -Target is an isolated install; a dry run never links.

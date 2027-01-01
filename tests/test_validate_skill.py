@@ -799,6 +799,21 @@ class ListedSkillsTests(unittest.TestCase):
                 finally:
                     target.write_bytes(saved)
 
+    def test_unlisted_showrunner_in_manifest_fails(self) -> None:
+        shutil.rmtree(self.showrunner_dir)
+        manifest = self.root / ".claude-plugin" / "plugin.json"
+        manifest.write_text(
+            '{"name": "dev", "version": "0.0.0", '
+            '"skills": ["./skills/dev", "./skills/readme-authoring"]}',
+            encoding="utf-8",
+        )
+        completed = self.run_validator()
+        self.assertNotEqual(0, completed.returncode)
+        self.assertIn(
+            "required suite skill not listed: ./skills/showrunner",
+            completed.stdout + completed.stderr,
+        )
+
     def test_stray_unlisted_skill_directory_fails(self) -> None:
         extra = self.root / "skills" / "extra"
         extra.mkdir()

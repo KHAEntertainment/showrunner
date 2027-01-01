@@ -4,7 +4,7 @@ Brief for the orchestrator of milestone M<N> <name>, sent by the foreman (agent 
 
 You are the orchestrator for milestone **M<N> <name>** (`<tracker milestone id>`) of `<project.json: name>`, tracked in <Linear project `<tracker.project_id>` / GitHub `<tracker.repo>`>. You report to the foreman, agent `<foreman id>`.
 
-**Runtime:** read `${CLAUDE_SKILL_DIR}/runtime-compatibility.md` before dispatch or custody changes. Worker launch must already have a verified memory boundary.
+**Runtime:** read `<absolute path to Showrunner's runtime-compatibility.md>` before dispatch or custody changes. Worker launch must already have a verified memory boundary.
 
 **Read first, in order:**
 1. Charter: `<absolute path to charters/<slug>/index.md>` — your goal, exit criteria, scope, owned surfaces, standing owner rulings (section 7), contracts (section 8).
