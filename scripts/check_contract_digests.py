@@ -34,20 +34,61 @@ TABLE_HEADING = "## Fixture digest index"
 
 ROW_RE = re.compile(r"^\| `(?P<path>fixtures/[^`]+)` \| `(?P<digest>[0-9a-f]{64})` \|")
 AGGREGATE_RE = re.compile(r"\*\*Aggregate digest \([^)]*\):\*\* `(?P<digest>[0-9a-f]{64})`")
+LINE_SPLIT_RE = re.compile(r"\r\n?|\n")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<run>`{3,}|~{3,})(?P<info>.*)$")
+FENCE_CLOSE_RE = re.compile(r"^ {0,3}(?P<run>`{3,}|~{3,})[ \t]*$")
+
+
+def _unfenced_lines(text: str):
+    """Yield lines outside top-level CommonMark fenced code blocks.
+
+    Uses CommonMark §2.1 line splitting (LF, CR, or CRLF only) so characters
+    such as U+2028, U+0085, and form feed cannot split a closing fence line,
+    and §4.5 top-level backtick/tilde fences (0-3 leading ASCII spaces, 3+
+    chars, no backticks in a backtick opening info string, closing fence >=
+    opening length of the same character with optional trailing spaces or tabs
+    only, unclosed fence running to EOF).
+
+    This stdlib-only scanner intentionally does not parse CommonMark container
+    blocks (lists, blockquotes) or raw HTML/comment/CDATA blocks."""
+    fence_char = ""
+    fence_len = 0
+    for line in LINE_SPLIT_RE.split(text):
+        if fence_char:
+            close = FENCE_CLOSE_RE.match(line)
+            if close:
+                run = close.group("run")
+                if run[0] == fence_char and len(run) >= fence_len:
+                    fence_char = ""
+                    fence_len = 0
+            continue
+        opening = FENCE_OPEN_RE.match(line)
+        if opening:
+            run = opening.group("run")
+            info = opening.group("info")
+            if run[0] == "~" or "`" not in info:
+                fence_char = run[0]
+                fence_len = len(run)
+                continue
+        yield line
 
 
 def parse_table(text: str):
     """Return ([(table path, recorded digest)], [declared aggregate digests], heading count).
 
-    Parsing is scoped to the "## Fixture digest index" section: only a line
-    exactly equal to that heading (after stripping trailing whitespace) starts
-    it — lookalikes such as "## Fixture digest index (historical)" are
-    ordinary headings — and the section ends at the next Markdown heading line
+    Top-level CommonMark §2.1 line endings and §4.5 fenced code blocks
+    (backtick and tilde) are honored both outside and inside the canonical
+    section; CommonMark container blocks (lists, blockquotes) and raw
+    HTML/comment/CDATA blocks are intentionally not parsed. Parsing is scoped
+    to the "## Fixture digest index" section: only an unfenced line exactly
+    equal to that heading (after stripping trailing whitespace) starts it —
+    lookalikes such as "## Fixture digest index (historical)" are ordinary
+    headings — and the section ends at the next unfenced Markdown heading line
     (any line starting with ``#``). Rows and aggregate lines outside the
-    section are ignored. The section is parsed only when the canonical heading
-    occurs exactly once; more than one is reported by the caller rather than
-    resolved here."""
-    lines = text.splitlines()
+    section or inside fenced code blocks are ignored. The section is parsed
+    only when the canonical heading occurs exactly once; more than one is
+    reported by the caller rather than resolved here."""
+    lines = list(_unfenced_lines(text))
     heading_count = sum(1 for line in lines if line.rstrip() == TABLE_HEADING)
     rows = []
     aggregates = []
