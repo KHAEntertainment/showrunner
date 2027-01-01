@@ -34,20 +34,54 @@ TABLE_HEADING = "## Fixture digest index"
 
 ROW_RE = re.compile(r"^\| `(?P<path>fixtures/[^`]+)` \| `(?P<digest>[0-9a-f]{64})` \|")
 AGGREGATE_RE = re.compile(r"\*\*Aggregate digest \([^)]*\):\*\* `(?P<digest>[0-9a-f]{64})`")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<run>`{3,}|~{3,})(?P<info>.*)$")
+FENCE_CLOSE_RE = re.compile(r"^ {0,3}(?P<run>`{3,}|~{3,})[ \t]*$")
+
+
+def _unfenced_lines(text: str):
+    """Yield lines outside CommonMark fenced code blocks (backtick or tilde).
+
+    Follows CommonMark fenced code block rules: up to 3 leading spaces; opening
+    fence is 3+ backticks or 3+ tildes (a backtick opening info string cannot
+    contain backticks, so inline spans like ```code``` do not open a fence);
+    closing fence uses at least as many of the same character followed only by
+    optional spaces or tabs; an unclosed fence runs to EOF."""
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        if fence_char:
+            close = FENCE_CLOSE_RE.match(line)
+            if close:
+                run = close.group("run")
+                if run[0] == fence_char and len(run) >= fence_len:
+                    fence_char = ""
+                    fence_len = 0
+            continue
+        opening = FENCE_OPEN_RE.match(line)
+        if opening:
+            run = opening.group("run")
+            info = opening.group("info")
+            if run[0] == "~" or "`" not in info:
+                fence_char = run[0]
+                fence_len = len(run)
+                continue
+        yield line
 
 
 def parse_table(text: str):
     """Return ([(table path, recorded digest)], [declared aggregate digests], heading count).
 
-    Parsing is scoped to the "## Fixture digest index" section: only a line
-    exactly equal to that heading (after stripping trailing whitespace) starts
-    it — lookalikes such as "## Fixture digest index (historical)" are
-    ordinary headings — and the section ends at the next Markdown heading line
-    (any line starting with ``#``). Rows and aggregate lines outside the
-    section are ignored. The section is parsed only when the canonical heading
-    occurs exactly once; more than one is reported by the caller rather than
-    resolved here."""
-    lines = text.splitlines()
+    Markdown fenced code blocks (backtick and tilde, per CommonMark rules) are
+    ignored both outside and inside the canonical section. Parsing is scoped to
+    the "## Fixture digest index" section: only an unfenced line exactly equal
+    to that heading (after stripping trailing whitespace) starts it — lookalikes
+    such as "## Fixture digest index (historical)" are ordinary headings — and
+    the section ends at the next unfenced Markdown heading line (any line
+    starting with ``#``). Rows and aggregate lines outside the section or
+    inside fenced code blocks are ignored. The section is parsed only when the
+    canonical heading occurs exactly once; more than one is reported by the
+    caller rather than resolved here."""
+    lines = list(_unfenced_lines(text))
     heading_count = sum(1 for line in lines if line.rstrip() == TABLE_HEADING)
     rows = []
     aggregates = []
