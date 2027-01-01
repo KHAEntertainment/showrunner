@@ -24,6 +24,7 @@ LEDGER_FILE="$FOREMAN_HOME/.foreman/state.md"
 BOOTSTRAP_FILE="$FOREMAN_HOME/.foreman/bootstrap.json"
 HARNESS="${FOREMAN_HARNESS:-claude}"
 MAIN_MEM_DIR="$HOME/.claude-mem"
+SAFE_REMOTES_LINES=""
 fail=0
 warned=0
 
@@ -34,25 +35,15 @@ info()  { printf 'INFO %s: %s\n' "$1" "$2"; }
 sess()  { printf 'SESSION %s: %s\n' "$1" "$2"; }
 field() { FOREMAN_PROJECT_FILE="$PROJECT_FILE" bash "$SKILL_DIR/scripts/project.sh" "$1" 2>/dev/null; }
 
-# Detect git state safely. Sets GIT_STATE to: "ok" | "none" | "error", and GIT_COMMON on "ok".
+# Detect git state in-memory (zero temp files) with deterministic LC_ALL=C locale.
+# Sets GIT_STATE to: "ok" | "none" | "error", and GIT_COMMON on "ok".
 # Never silently treats an inaccessible or dubious-ownership repo as a non-git folder.
 probe_git_state() {
   local dir="$1"
-  local err_file out rc err_msg
+  local out err rc
   GIT_STATE="none"
   GIT_COMMON=""
-  err_file="$(mktemp 2>/dev/null || true)"
-  if [ -n "$err_file" ]; then
-    out="$(git -C "$dir" rev-parse --git-common-dir 2>"$err_file")"
-    rc=$?
-    err_msg="$(cat "$err_file" 2>/dev/null || true)"
-    rm -f -- "$err_file"
-  else
-    out="$(git -C "$dir" rev-parse --git-common-dir 2>&1)"
-    rc=$?
-    err_msg="$out"
-  fi
-  if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
+  if out="$(LC_ALL=C LANG=C git -C "$dir" rev-parse --git-common-dir 2>/dev/null)" && [ -n "$out" ]; then
     GIT_STATE="ok"
     GIT_COMMON="$out"
     return 0
@@ -61,20 +52,23 @@ probe_git_state() {
     GIT_STATE="error"
     return 1
   fi
-  case "$(printf '%s' "$err_msg" | tr '[:upper:]' '[:lower:]')" in
-    *"not a git repository"*)
-      GIT_STATE="none"
-      return 0
-      ;;
-    *)
-      GIT_STATE="error"
-      return 1
-      ;;
-  esac
+  err="$(LC_ALL=C LANG=C git -C "$dir" rev-parse --git-common-dir 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$err" in
+      *"not a git repository"*|*"Not a git repository"*)
+        GIT_STATE="none"
+        return 0
+        ;;
+    esac
+  fi
+  GIT_STATE="error"
+  return 1
 }
 
 # Read raw git remote URL from stdin and print redacted host[:port]/path (no userinfo/query/fragment).
 # Preserves local filesystem paths (/, ./, ../, bare dir/team@site/repo) and credential-free file:// URLs.
+# Allows literal @ inside HTTPS/SSH path components while rejecting @ in malformed authority/userinfo.
 # Supports bracketed IPv6 SCP syntax ([2001:db8::1]:o/r.git, git@[::1]:o/r.git) and SSH host aliases with _.
 # Exits non-zero on empty or malformed URLs without echoing the input.
 redact_origin() {
@@ -121,9 +115,11 @@ try:
             sys.exit(1)
         if host.startswith("-"):
             sys.exit(1)
-        if "@" in p.path:
-            sys.exit(1)
         if not p.path or p.path == "/":
+            sys.exit(1)
+        # Reject ambiguous malformed authority with "/" in userinfo (e.g. https://user/secret@host/o/r.git),
+        # while allowing literal "@" in path components on real FQDN/IP/port/localhost hosts.
+        if "@" in p.path and "." not in host and ":" not in host and host.lower() != "localhost":
             sys.exit(1)
         fmt_host = f"[{host}]" if ":" in host else host
         netloc = f"{fmt_host}:{port}" if port is not None else fmt_host
@@ -131,17 +127,15 @@ try:
     elif ":" in raw.split("/", 1)[0]:
         if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in raw):
             sys.exit(1)
-        if "\\" in raw.split("/", 1)[0]:
-            sys.exit(1)
-        prefix = raw.split("/", 1)[0]
-        if "@" in prefix:
-            at_idx = raw.find("@")
-            if prefix.count("@") > 1:
+        bracket_idx = raw.find("[")
+        first_slash = raw.find("/")
+        if bracket_idx != -1 and (first_slash == -1 or bracket_idx < first_slash):
+            auth_part = raw[:bracket_idx]
+            if "\\" in auth_part or auth_part.count("@") > 1:
                 sys.exit(1)
-            rest = raw[at_idx + 1:]
-        else:
-            rest = raw
-        if rest.startswith("["):
+            if auth_part and not auth_part.endswith("@"):
+                sys.exit(1)
+            rest = raw[bracket_idx:]
             end = rest.find("]")
             if end == -1 or rest[end + 1:end + 2] != ":":
                 sys.exit(1)
@@ -151,15 +145,16 @@ try:
             except ValueError:
                 sys.exit(1)
             path = rest[end + 2:].split("?", 1)[0].split("#", 1)[0].lstrip("/")
-            if not path or "@" in path:
+            if not path:
                 sys.exit(1)
             print(f"[{ipv6_text}]/{path}")
         else:
-            if ":" not in rest:
+            auth_part, path = raw.split(":", 1)
+            if "\\" in auth_part or auth_part.count("@") > 1 or "/" in auth_part:
                 sys.exit(1)
-            host, path = rest.split(":", 1)
+            host = auth_part.split("@", 1)[1] if "@" in auth_part else auth_part
             path = path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
-            if not host or not path or "@" in path or "/" in host or host.startswith("-"):
+            if not host or not path or host.startswith("-"):
                 sys.exit(1)
             if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
                 sys.exit(1)
@@ -180,23 +175,48 @@ except Exception:
 '
 }
 
-# Collect all configured git remotes (name<TAB>redacted_url lines) in SAFE_REMOTES_LINES.
-# Returns non-zero if any non-empty remote URL fails redact_origin.
+# Collect all configured git remotes and ALL fetch/push URLs per remote (deduplicated) into SAFE_REMOTES_LINES.
+# Fails closed (returns non-zero) if git remote / get-url fails or if any URL fails redact_origin.
 collect_safe_remotes() {
   local dir="$1"
-  local rname raw safe
+  local remotes_out fetch_urls push_urls rname raw safe seen entry
   SAFE_REMOTES_LINES=""
+  seen=$'\n'
+  if ! remotes_out="$(LC_ALL=C LANG=C git -C "$dir" remote 2>/dev/null)"; then
+    SAFE_REMOTES_LINES=""
+    return 1
+  fi
+  [ -n "$remotes_out" ] || return 0
   while IFS= read -r rname; do
     [ -n "$rname" ] || continue
-    raw="$(git -C "$dir" remote get-url "$rname" 2>/dev/null || true)"
-    [ -n "$raw" ] || continue
-    if ! safe="$(printf '%s' "$raw" | redact_origin)" || [ -z "$safe" ]; then
+    if ! fetch_urls="$(LC_ALL=C LANG=C git -C "$dir" remote get-url --all -- "$rname" 2>/dev/null)"; then
       SAFE_REMOTES_LINES=""
       return 1
     fi
-    SAFE_REMOTES_LINES="${SAFE_REMOTES_LINES}${rname}"$'\t'"${safe}"$'\n'
+    if ! push_urls="$(LC_ALL=C LANG=C git -C "$dir" remote get-url --push --all -- "$rname" 2>/dev/null)"; then
+      SAFE_REMOTES_LINES=""
+      return 1
+    fi
+    while IFS= read -r raw; do
+      [ -n "$raw" ] || continue
+      if ! safe="$(printf '%s' "$raw" | redact_origin)" || [ -z "$safe" ]; then
+        SAFE_REMOTES_LINES=""
+        return 1
+      fi
+      entry="${rname}"$'\t'"${safe}"
+      case "$seen" in
+        *$'\n'"$entry"$'\n'*) ;;
+        *)
+          seen="${seen}${entry}"$'\n'
+          SAFE_REMOTES_LINES="${SAFE_REMOTES_LINES}${entry}"$'\n'
+          ;;
+      esac
+    done <<EOF
+${fetch_urls}
+${push_urls}
+EOF
   done <<EOF
-$(git -C "$dir" remote 2>/dev/null || true)
+$remotes_out
 EOF
   return 0
 }
@@ -213,7 +233,7 @@ if [ "$PROBE" -eq 1 ]; then
   in_own_git=0
   is_linked_worktree=0
   if [ "$git_state" = "ok" ]; then
-    git_dir="$(git -C "$here" rev-parse --git-dir 2>/dev/null || true)"
+    git_dir="$(LC_ALL=C LANG=C git -C "$here" rev-parse --git-dir 2>/dev/null || true)"
     abs_common="$(cd "$here" && cd "$common" 2>/dev/null && pwd -P || printf '%s' "$common")"
     if [ -n "$git_dir" ]; then
       abs_git_dir="$(cd "$here" && cd "$git_dir" 2>/dev/null && pwd -P || printf '%s' "$git_dir")"
@@ -235,8 +255,12 @@ if [ "$PROBE" -eq 1 ]; then
   label="$(basename "$FOREMAN_HOME")"
   proj_present=0
   [ -f "$PROJECT_FILE" ] && proj_present=1
+  ledger_exists=0
   ledger_present=0
-  [ -f "$LEDGER_FILE" ] && ledger_present=1
+  if [ -e "$LEDGER_FILE" ] || [ -L "$LEDGER_FILE" ]; then
+    ledger_exists=1
+    [ -f "$LEDGER_FILE" ] && ledger_present=1
+  fi
   bootstrap_present=0
   if [ -e "$BOOTSTRAP_FILE" ] || [ -L "$BOOTSTRAP_FILE" ]; then
     bootstrap_present=1
@@ -254,6 +278,7 @@ import json, os, re, sys
     here,
     foreman_home,
     proj_present_s,
+    ledger_exists_s,
     ledger_present_s,
     bootstrap_present_s,
     foreman_dir_s,
@@ -262,7 +287,7 @@ import json, os, re, sys
     in_own_git_s,
     is_linked_wt_s,
     remote_status,
-) = sys.argv[1:15]
+) = sys.argv[1:16]
 remotes_raw = sys.stdin.read()
 remotes = []
 origin_url = ""
@@ -272,10 +297,11 @@ for line in remotes_raw.splitlines():
     rname, rurl = line.split("\t", 1)
     if rname and rurl:
         remotes.append((rname, rurl))
-        if rname == "origin":
+        if rname == "origin" and not origin_url:
             origin_url = rurl
 
 proj_present = proj_present_s == "1"
+ledger_exists = ledger_exists_s == "1"
 ledger_present = ledger_present_s == "1"
 bootstrap_present = bootstrap_present_s == "1"
 foreman_dir = foreman_dir_s == "1"
@@ -308,6 +334,11 @@ if here != foreman_home:
 if git_state == "error":
     out["mode"] = "invalid_config"
     out["reason"] = "git repository check failed (inaccessible or dubious ownership)"
+    emit()
+
+if ledger_exists and not ledger_present:
+    out["mode"] = "invalid_config"
+    out["reason"] = "ledger path (.foreman/state.md) is not a regular file"
     emit()
 
 def origin_matches_slug(origin_text, slug):
@@ -381,7 +412,7 @@ if bootstrap_present and not ledger_present:
     out["bootstrap_agent_id"] = bid
 
 if not proj_present:
-    if ledger_present or bootstrap_present:
+    if ledger_exists or bootstrap_present:
         out["mode"] = "invalid_config"
         out["reason"] = "existing coordinator home is missing .foreman/project.json"
         emit()
@@ -434,15 +465,17 @@ name = get("name")
 if isinstance(name, str) and name:
     out["name"] = name
 
-# Validate project.json repo.github slug before boundary checks (fixed redacted diagnostic).
-slug = get("repo.github")
+# Distinguish absent repo.github key from explicit JSON null or non-string value.
+repo_obj = get("repo")
+has_repo_github_key = isinstance(repo_obj, dict) and "github" in repo_obj
+slug = repo_obj.get("github") if has_repo_github_key else None
 confirmed_slug = ""
-if slug not in (None, ""):
+if has_repo_github_key:
     if not isinstance(slug, str):
         out["mode"] = "invalid_config"
         out["reason"] = "project.json repo.github must be a valid owner/repo slug"
         emit()
-    if not is_todo_str(slug):
+    if slug and not is_todo_str(slug):
         if not valid_repo_slug(slug):
             out["mode"] = "invalid_config"
             out["reason"] = "project.json repo.github must be a valid owner/repo slug"
@@ -462,7 +495,7 @@ if remote_status == "invalid":
     emit()
 
 if in_git_repo:
-    # Always check every configured remote against effective_slug independently of own-.git vs linked-worktree or path_patterns.
+    # Always check every configured remote/URL against effective_slug independently of own-.git vs linked-worktree or path_patterns.
     if remote_status == "ok" and effective_slug:
         for rname, rurl in remotes:
             if origin_matches_slug(rurl, effective_slug):
@@ -521,8 +554,14 @@ if not ledger_present:
 out["mode"] = "configured"
 out["reason"] = f"project.json and ledger complete for {label!r}"
 emit()
-' "$PROJECT_FILE" "$BOOTSTRAP_FILE" "$label" "$here" "$FOREMAN_HOME" "$proj_present" "$ledger_present" "$bootstrap_present" "$foreman_dir_present" "$git_state" "$abs_common" "$in_own_git" "$is_linked_worktree" "$remote_status"
+' "$PROJECT_FILE" "$BOOTSTRAP_FILE" "$label" "$here" "$FOREMAN_HOME" "$proj_present" "$ledger_exists" "$ledger_present" "$bootstrap_present" "$foreman_dir_present" "$git_state" "$abs_common" "$in_own_git" "$is_linked_worktree" "$remote_status"
   exit $?
+fi
+
+# Reject damaged ledger path (directory or dangling symlink) before any config/bootstrap fallback.
+if { [ -e "$LEDGER_FILE" ] || [ -L "$LEDGER_FILE" ]; } && [ ! -f "$LEDGER_FILE" ]; then
+  failc 1 "ledger path (.foreman/state.md) is not a regular file"
+  printf 'PREFLIGHT FAILED. Stop; report the failing check to the owner; do not proceed.\n'; exit 1
 fi
 
 # When .foreman/bootstrap.json exists (including dir or dangling symlink) and .foreman/state.md does NOT exist yet,
@@ -582,11 +621,11 @@ if os.path.isfile(pf):
         pdata = None
     if isinstance(pdata, dict):
         repo_obj = pdata.get("repo")
-        slug = repo_obj.get("github") if isinstance(repo_obj, dict) else None
-        if slug not in (None, ""):
+        if isinstance(repo_obj, dict) and "github" in repo_obj:
+            slug = repo_obj.get("github")
             if not isinstance(slug, str):
                 print("FAIL project.json repo.github must be a valid owner/repo slug"); sys.exit(0)
-            if not is_todo_str(slug):
+            if slug and not is_todo_str(slug):
                 if not valid_repo_slug(slug):
                     print("FAIL project.json repo.github must be a valid owner/repo slug"); sys.exit(0)
                 if brepo.lower() != slug.lower():
@@ -670,9 +709,13 @@ elif kind == "github": required += ["tracker.repo", "tracker.status_label"]
 missing = [r for r in required if get(r) in (None, "", [], {}) or todo(get(r))]
 problems = []
 if missing: problems.append("missing or TODO: " + ", ".join(missing))
-slug = get("repo.github")
-if slug not in (None, "") and not todo(slug) and not valid_repo_slug(slug):
-    problems.append("repo.github must be a valid owner/repo slug")
+repo_obj = get("repo")
+if isinstance(repo_obj, dict) and "github" in repo_obj:
+    slug = repo_obj.get("github")
+    if not isinstance(slug, str):
+        problems.append("repo.github must be a valid owner/repo slug")
+    elif slug and not todo(slug) and not valid_repo_slug(slug):
+        problems.append("repo.github must be a valid owner/repo slug")
 if kind not in ("linear", "github"): problems.append("tracker.kind must be linear or github")
 ms = get("memory.system")
 if ms not in ("claude-mem", "none", "other", "hindsight"): problems.append("memory.system must be none, hindsight or other (claude-mem is retired and read as none)")
@@ -793,10 +836,11 @@ hit = any(r.match(fh) or r.match(os.path.basename(fh)) for r in map(rx, pats))
 n = len(pats)
 ent = "%d glob entr%s" % (n, "y" if n == 1 else "ies")
 parent = os.path.dirname(fh)
-if parent == home or parent.startswith(home + os.sep):
-    hint = "~" + parent[len(home):] + "/**"
+scope = parent if os.path.basename(parent) in ("showrunner", "foreman") else fh
+if scope == home or scope.startswith(home + os.sep):
+    hint = "~" + scope[len(home):] + "/**"
 else:
-    hint = os.path.join(parent, "**")
+    hint = os.path.join(scope, "**")
 print(("PASS folder excluded from claude-mem (%s, from %s)" if hit else
        "WARN folder NOT excluded from claude-mem (%s, from %s): add %s to CLAUDE_MEM_EXCLUDED_PROJECTS in the main claude-mem settings") % (ent, src, hint))
 PY

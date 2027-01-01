@@ -55,19 +55,13 @@ esac
 [ -n "$ORCH_MODEL" ] || { printf '--orchestrator-model must not be empty\n' >&2; exit 1; }
 [ -n "$ORCH_WORKFLOW" ] || { printf '--orchestrator-workflow must not be empty\n' >&2; exit 1; }
 
-if [ "$MEMORY_URL_STDIN" -eq 1 ]; then
-  # Capture the entire stdin payload (preserving multi-line input and outer whitespace).
-  MEMORY_URL="$(cat; printf x)"
-  MEMORY_URL="${MEMORY_URL%x}"
-fi
-
 case "$MEMORY" in
   none|other) ;;
   hindsight)
-    [ -n "$MEMORY_URL" ] || {
+    if [ "$MEMORY_URL_STDIN" -eq 0 ] && [ -z "$MEMORY_URL" ]; then
       printf '%s\n' '--memory hindsight needs --memory-url-stdin (or FOREMAN_MEMORY_URL)' >&2
       exit 1
-    }
+    fi
     ;;
   claude-mem)
     printf '%s\n' '--memory claude-mem was retired in 0.3.8: the coordinator runs without claude-mem (use none)' >&2
@@ -96,12 +90,25 @@ mkdir -- "$DIR"
 CREATED_DIR=1
 mkdir -- "$DIR/.foreman"
 
-printf '%s' "$MEMORY_URL" | python3 -I -c '
+run_init_python() {
+  python3 -I -c '
 import ipaddress, json, re, sys
 from urllib.parse import urlsplit
 
 path, name, memory, orch_harness, orch_model, orch_workflow = sys.argv[1:7]
-memory_url = sys.stdin.read()
+try:
+    raw_bytes = sys.stdin.buffer.read()
+except Exception:
+    print("failed to read memory URL from stdin (redacted)", file=sys.stderr)
+    sys.exit(1)
+if b"\x00" in raw_bytes:
+    print("invalid memory URL (redacted)", file=sys.stderr)
+    sys.exit(1)
+try:
+    memory_url = raw_bytes.decode("utf-8")
+except UnicodeDecodeError:
+    print("invalid memory URL (redacted)", file=sys.stderr)
+    sys.exit(1)
 if memory_url.endswith("\r\n"):
     memory_url = memory_url[:-2]
 elif memory_url.endswith("\n"):
@@ -139,6 +146,9 @@ def valid_hostname(netloc, host):
     return all(label_re.fullmatch(lbl) for lbl in labels)
 
 if memory == "hindsight":
+    if not memory_url:
+        print("--memory hindsight needs --memory-url-stdin (or FOREMAN_MEMORY_URL)", file=sys.stderr)
+        sys.exit(1)
     if any(ord(c) >= 128 or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in memory_url) or "\\" in memory_url:
         print("invalid memory URL (redacted)", file=sys.stderr)
         sys.exit(1)
@@ -182,6 +192,13 @@ with open(path, "w", encoding="utf-8") as f:
   json.dump(d, f, indent=2)
 print("wrote", path)
 ' "$DIR/.foreman/project.json" "$NAME" "$MEMORY" "$ORCH_HARNESS" "$ORCH_MODEL" "$ORCH_WORKFLOW"
+}
+
+if [ "$MEMORY_URL_STDIN" -eq 1 ]; then
+  run_init_python
+else
+  printf '%s' "$MEMORY_URL" | run_init_python
+fi
 
 git -C "$DIR" init -q
 git -C "$DIR" add -A
