@@ -22,6 +22,7 @@
   ],
   "skills": [
     "./skills/dev",
-    "./skills/readme-authoring"
+    "./skills/readme-authoring",
+    "./skills/showrunner"
   ]
 }

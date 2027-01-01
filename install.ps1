@@ -3,11 +3,11 @@
 Installs the English /dev personal Skill for Claude Code on Windows.
 
 .DESCRIPTION
-Installs dev and dev-readme-authoring. Each installed copy has its
+Installs dev, dev-readme-authoring, and dev-showrunner. Each installed copy has its
 ${CLAUDE_SKILL_DIR} references replaced by its absolute path, so harnesses other
 than Claude Code can resolve them.
 
-A default install links both skills under "$env:USERPROFILE\.agents\skills" to the
+A default install links all three skills under "$env:USERPROFILE\.agents\skills" to the
 installed Skill (a junction on Windows, a symbolic link elsewhere) so Codex and
 other harnesses discover the same copy. An existing real directory, file, or
 link to another existing directory at that path is reported and left untouched;
@@ -40,7 +40,7 @@ Back up and remove legacy commands\dev.md and commands\dev.
 Leave legacy commands in place.
 
 .PARAMETER NoAgentsLink
-Do not create or touch either Codex discovery link.
+Do not create or touch any Codex discovery link.
 
 .PARAMETER Uninstall
 Move the selected skills to backup and remove their matching discovery links.
@@ -278,6 +278,12 @@ $skills = @(
             Destination = Join-Path $targetParent "dev-readme-authoring"
             Backup = "dev-readme-authoring"
             Link = if ($agentsLinkPath) { ($agentsLinkPath + "-readme-authoring") }
+        }
+        [pscustomobject]@{
+            Name = "showrunner"
+            Destination = Join-Path $targetParent "dev-showrunner"
+            Backup = "dev-showrunner"
+            Link = if ($agentsLinkPath) { ($agentsLinkPath + "-showrunner") }
         }
     }
 )

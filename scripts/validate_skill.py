@@ -883,12 +883,46 @@ README_SKILL_REQUIRED = (
     "scripts/readme_check.py",
 )
 
+SHOWRUNNER_SKILL_REQUIRED = (
+    "SKILL.md",
+    "runtime-compatibility.md",
+    "PROJECT_CONFIG.md",
+    "agent-contract.md",
+    "owner-voice.md",
+    "examples/example.project.json",
+    "phases/audit.md",
+    "phases/grants.md",
+    "phases/init.md",
+    "phases/intake.md",
+    "phases/memory.md",
+    "phases/open-milestone.md",
+    "phases/pause.md",
+    "phases/preflight.md",
+    "phases/receive-report.md",
+    "phases/request.md",
+    "phases/retire.md",
+    "phases/self-rotation.md",
+    "phases/shared-surfaces.md",
+    "phases/status.md",
+    "scripts/init-project.sh",
+    "scripts/memory-hindsight.sh",
+    "scripts/preflight.sh",
+    "scripts/project.sh",
+    "scripts/trim-ledger.sh",
+    "templates/FOREMAN_STATE_TEMPLATE.md",
+    "templates/ORCHESTRATOR_BRIEF.md",
+)
+
 
 def check_listed_skills(repo_root: Path, errors: list[str], *, require_manifest: bool = False) -> None:
     plugin_json = repo_root / ".claude-plugin" / "plugin.json"
     if not plugin_json.is_file():
         # Standalone dev fixtures have no plugin. A suite must have one.
-        if require_manifest or (repo_root / "skills/readme-authoring").exists():
+        if (
+            require_manifest
+            or (repo_root / "skills/readme-authoring").exists()
+            or (repo_root / "skills/showrunner").exists()
+        ):
             fail(errors, "missing .claude-plugin/plugin.json for suite")
         return
     try:
@@ -945,12 +979,16 @@ def check_listed_skills(repo_root: Path, errors: list[str], *, require_manifest:
             for relative in README_SKILL_REQUIRED:
                 if not (skill_dir / relative).is_file():
                     fail(errors, f"skills/readme-authoring missing required file: {relative}")
+        elif skill_dir.name == "showrunner":
+            for relative in SHOWRUNNER_SKILL_REQUIRED:
+                if not (skill_dir / relative).is_file():
+                    fail(errors, f"skills/showrunner missing required file: {relative}")
 
     if skills_root.is_dir():
         for child in sorted(p for p in skills_root.iterdir() if p.is_dir()):
             if f"./skills/{child.name}" not in listed_dirs:
                 fail(errors, f"skills/{child.name}/ exists but is not listed in .claude-plugin/plugin.json")
-    for required in ("./skills/dev", "./skills/readme-authoring"):
+    for required in ("./skills/dev", "./skills/readme-authoring", "./skills/showrunner"):
         if required not in listed_dirs:
             fail(errors, f"required suite skill not listed: {required}")
 

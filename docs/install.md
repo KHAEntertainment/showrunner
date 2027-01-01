@@ -74,8 +74,9 @@ release. Keep the same scope throughout (add `--scope project` or
    supply `/dev`.
 5. Run `claude plugin list --json` again. Check for one `dev@kha-marketplace`
    entry with the original enabled state and no remaining `dev-skill` copy.
-   Restart Claude Code. When enabled, try `/dev` and `/dev:readme-authoring`
-   (formerly `/dev-skill:readme`).
+   Restart Claude Code. When enabled, try `/dev`, `/dev:readme-authoring`
+   (formerly `/dev-skill:readme`), and `/dev:showrunner` (owner-intent alias
+   `/showrunner`).
 
 **Legacy catalog through v2.1.1.** If your old ID is
 `dev-skill@khaentertainment-dev-skill`, use that ID in steps 1 and 4.
@@ -95,7 +96,10 @@ Type it yourself at any time:
 ```
 
 On Claude Code older than 2.1.265, a plugin install needs the full name,
-`/dev:dev`. For README work, invoke `/dev:readme-authoring`.
+`/dev:dev`. For README work, invoke `/dev:readme-authoring`. For milestone
+tracking and quality-control coordination, invoke `/dev:showrunner` (or
+`/showrunner` where accepted as an owner-intent alias). Internal `.foreman/`
+and `foreman_*` config/ledger keys remain retained aliases until `#243`.
 
 The Skill is also model-invocable, so an explicit request survives the
 plan-to-implementation transition. If you say during planning that you want the
@@ -124,13 +128,15 @@ when the lead will run from Codex, OpenCode, or Antigravity (see
 Run every command in this section from the root of a clone of this repository.
 
 Both installers copy the complete suite from one commit (or from an extracted
-release archive). Each folder gets its own absolute `${CLAUDE_SKILL_DIR}`
-replacement so the README skill can run its own `scripts/readme_check.py`.
+release archive). Each folder gets its own absolute `${CLAUDE_SKILL_DIR}` replacement so the
+README skill can run its own `scripts/readme_check.py` and Showrunner can run
+its own `scripts/*.sh` helpers.
 
 | Plugin command | Manual directory | Discovery link |
 | --- | --- | --- |
 | `/dev` or `/dev:dev` | `~/.claude/skills/dev` | `~/.agents/skills/dev` |
 | `/dev:readme-authoring` | `~/.claude/skills/dev-readme-authoring` | `~/.agents/skills/dev-readme-authoring` |
+| `/dev:showrunner` (alias `/showrunner`) | `~/.claude/skills/dev-showrunner` | `~/.agents/skills/dev-showrunner` |
 
 Codex and Antigravity (`antigravity`, Traycer chat/GUI) discover the stamped
 `~/.agents/skills/dev` link created by a default manual install. Antigravity
@@ -166,7 +172,7 @@ Use an explicit target while another Claude Code session is active or while eval
 ```
 
 `--target` or `-Target` selects **dev only**, leaves siblings alone and skips
-both discovery links, including on uninstall. For an isolated **full suite**,
+all discovery links, including on uninstall. For an isolated **full suite**,
 use `./install.sh --config-dir /tmp/claude-dev-test --no-agents-link` or
 `.\install.ps1 -ConfigDir .\scratch -NoAgentsLink` with a fresh directory.
 
@@ -183,11 +189,11 @@ When ready to swap the global `/dev` implementation:
 
 The default installation:
 
-1. Validates the staged suite before replacing either skill.
+1. Validates the staged suite before replacing any skill.
 2. Stamps each staged copy with its final absolute path.
 3. Moves existing skills and legacy commands to `~/.claude/backups/dev/<timestamp>/`.
-4. Moves both skills into place and restores the backups if installation fails.
-5. Creates or refreshes both discovery links. `--no-agents-link` or `-NoAgentsLink` skips both. Existing files, directories and links to other live targets are preserved. Dangling links are replaced.
+4. Moves all three skills into place and restores the backups if installation fails.
+5. Creates or refreshes all three discovery links. `--no-agents-link` or `-NoAgentsLink` skips them. Existing files, directories and links to other live targets are preserved. Dangling links are replaced.
 
 Restart Claude Code after the swap, then invoke:
 
@@ -201,8 +207,9 @@ whether the Skill is model-invocable.
 
 Compatibility forms `--lang en` and `--lang=en` are accepted. Chinese installation is intentionally rejected before any filesystem mutation.
 
-To restore a backup, move `skill` back to `~/.claude/skills/dev` and
-`dev-readme-authoring` back to `~/.claude/skills/dev-readme-authoring`
+To restore a backup, move `skill` back to `~/.claude/skills/dev`,
+`dev-readme-authoring` back to `~/.claude/skills/dev-readme-authoring`, and
+`dev-showrunner` back to `~/.claude/skills/dev-showrunner`
 if present. Restore any saved legacy commands separately.
 
 ### PowerShell 7+

@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $installer = Join-Path $repo "install.ps1"
@@ -186,7 +186,7 @@ try {
     Assert-Path (Join-Path $fresh "skills\dev\agents\report-back.md")
     Assert-Path (Join-Path $fresh "skills\dev\agents\reviewer.md")
     Assert-Path (Join-Path $fresh "skills\dev\templates\DEV_STATE_TEMPLATE.md")
-    foreach ($name in "dev", "dev-readme-authoring") {
+    foreach ($name in "dev", "dev-readme-authoring", "dev-showrunner") {
         $installed = (Resolve-Path -LiteralPath (Join-Path $fresh "skills\$name")).ProviderPath
         Assert-Stamped $installed
         if ((Get-LinkTarget (Join-Path $suiteHome ".agents\skills\$name")) -ne $installed) {
@@ -194,10 +194,11 @@ try {
         }
     }
     & $installer -ConfigDir $fresh -DryRun -Uninstall | Out-Null
+    Assert-Path (Join-Path $fresh "skills\dev-showrunner\SKILL.md")
     Assert-Path (Join-Path $fresh "skills\dev-readme-authoring\SKILL.md")
     Assert-Path (Join-Path $fresh "skills\dev\SKILL.md")
     & $installer -ConfigDir $fresh -Uninstall | Out-Null
-    foreach ($name in "dev", "dev-readme-authoring") {
+    foreach ($name in "dev", "dev-readme-authoring", "dev-showrunner") {
         Assert-Absent (Join-Path $fresh "skills\$name")
         if (Get-LinkTarget (Join-Path $suiteHome ".agents\skills\$name")) { throw "Dangling link for $name" }
     }
@@ -298,6 +299,7 @@ try {
     Assert-Path (Join-Path $isoLegacyConfig "commands\dev\phase.md")
     Assert-Absent (Join-Path $isoLegacyConfig "backups")
     Assert-Absent (Join-Path $testRoot "isolated legacy target\dev-readme-authoring")
+    Assert-Absent (Join-Path $testRoot "isolated legacy target\dev-showrunner")
     Pass "explicit -Target does not migrate legacy commands"
 
     # Symlink targets are refused without changing the link destination
@@ -373,6 +375,8 @@ try {
     $rollback = Join-Path $testRoot "rollback config"
     New-Item -ItemType Directory -Force -Path (Join-Path $rollback "skills\dev-readme-authoring") | Out-Null
     Set-Content -Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt") -Value "old companion"
+    New-Item -ItemType Directory -Force -Path (Join-Path $rollback "skills\dev-showrunner") | Out-Null
+    Set-Content -Path (Join-Path $rollback "skills\dev-showrunner\old.txt") -Value "old showrunner"
     New-Item -ItemType Directory -Force -Path (Join-Path $rollback "skills\dev") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $rollback "commands\dev") | Out-Null
     Set-Content -Path (Join-Path $rollback "skills\dev\old.txt") -Value "old skill"
@@ -388,8 +392,9 @@ try {
         Assert-Path (Join-Path $rollback "commands\dev.md")
         Assert-Path (Join-Path $rollback "commands\dev\old-phase.md")
         Assert-Path (Join-Path $rollback "skills\dev-readme-authoring\old.txt")
+        Assert-Path (Join-Path $rollback "skills\dev-showrunner\old.txt")
     }
-    Pass "rollback restores both skills after backup and after install"
+    Pass "rollback restores all three skills after backup and after install"
 
     # Dirty checkout: uncommitted edits to tracked files and ignored/untracked
     # files under skills/dev must not ship (Issue #44).
@@ -553,11 +558,13 @@ try {
     New-Item -ItemType Directory -Force -Path $dirtyDeletionSource | Out-Null
     Copy-Item (Join-Path $repo "*") $dirtyDeletionSource -Recurse -Force
     Remove-Item (Join-Path $dirtyDeletionSource "skills\readme-authoring\scripts\readme_check.py")
+    Remove-Item (Join-Path $dirtyDeletionSource "skills\showrunner\runtime-compatibility.md")
     Remove-Item (Join-Path $dirtyDeletionSource "skills\dev\phases\phase5.md")
     $dirtyDeletionTarget = Join-Path $testRoot "dirty-deletion target"
     & (Join-Path $dirtyDeletionSource "install.ps1") -ConfigDir $dirtyDeletionTarget -Lang en | Out-Null
     Assert-Path (Join-Path $dirtyDeletionTarget "skills\dev\phases\phase5.md")
     Assert-Path (Join-Path $dirtyDeletionTarget "skills\dev-readme-authoring\scripts\readme_check.py")
+    Assert-Path (Join-Path $dirtyDeletionTarget "skills\dev-showrunner\runtime-compatibility.md")
     Pass "uncommitted deletion of a tracked file does not block installing the committed tree"
 
     # The other side of that fix: a file *actually* missing from the
@@ -912,7 +919,9 @@ try {
     Invoke-InstallerText @{ ConfigDir = (Join-Path $testRoot "optout kept config"); NoAgentsLink = $true } | Out-Null
     if ((Get-LinkTarget $optoutKeptLink) -ne $optoutOther) { throw "-NoAgentsLink touched an existing link" }
     Assert-Path (Join-Path $testRoot "optout config\skills\dev-readme-authoring\SKILL.md")
+    Assert-Path (Join-Path $testRoot "optout config\skills\dev-showrunner\SKILL.md")
     Assert-Absent (Join-Path $optoutHome ".agents\skills\dev-readme-authoring")
+    Assert-Absent (Join-Path $optoutKeptHome ".agents\skills\dev-showrunner")
     Pass "-NoAgentsLink creates and touches nothing"
 
     # Link: an explicit -Target is an isolated install; a dry run never links.
