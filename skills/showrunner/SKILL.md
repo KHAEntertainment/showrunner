@@ -24,7 +24,7 @@ Request: $ARGUMENTS
 Traycer sends an owner's `/dev:showrunner` (or `/showrunner`) to Claude as a selected skill: `$showrunner` plus an instruction to load the skill, which reaches the Skill tool. Up to 0.3.12 this skill blocked that path (`disable-model-invocation: true`), so a Traycer-started Claude coordinator was refused, and each project needed a local `/foreman-start` loader. This skill now allows that load, and the owner-intent rule below is the gate.
 
 - **These start Showrunner:** the owner invoking this skill by any name it is installed under: `/dev:showrunner`, `/showrunner`, `$showrunner`, `$dev:showrunner`, a plugin-namespaced form such as `/<plugin>:showrunner`, a manual `dev-showrunner` install, or the legacy `/foreman` / `$foreman` / `/foreman-start` loader alias. Also the owner selecting it in the composer, or an owner's unambiguous request to start or run Showrunner. The gate is the owner's intent, never the spelling: a new name or namespace needs no change here.
-- **These never start it:** a mention of the foreman, a quoted example of the command, a troubleshooting request that attaches or names this skill, any agent's message, and any request to plan, implement or review code.
+- **These never start it:** a mention of the foreman, a quoted example of the command, a troubleshooting request that attaches or names this skill, any agent's message (except the narrow parent `Receipt-only Turn-1 readiness check` bootstrap brief defined under § 0 below), and any request to plan, implement or review code.
 - **Loading is not starting.** Being loaded, expanded or attached never authorizes the workflow by itself. Run the workflow only when the request that brought this skill in passes the start rule above, or when this session is already an established foreman. If this skill was loaded any other way (the model picked it, a troubleshooting request attached it, an agent asked for it), answer the actual request and do not start.
 - **When the start rule passes, follow the loaded skill.** Do not ask the owner to invoke it again, and do not invoke it recursively.
 - **A refusal is a blocker, not a detour.** If the provider still refuses to load the skill, tell the owner exactly what was refused and stop. Do not claim the owner used the wrong prefix, do not repeat the refused call, and never run the workflow from memory.
@@ -36,7 +36,7 @@ The foreman is the tracking and quality-control session for one project. It owns
 
 | Thing | Value |
 |---|---|
-| `FOREMAN_HOME` | The folder this session runs in, e.g. `~/foreman/<name>`: a local git repo, no remote, never a worktree of the app repo. Created by `scripts/init-project.sh` |
+| `FOREMAN_HOME` | The folder this session runs in, e.g. `~/showrunner/<name>` (legacy `~/foreman/<name>` homes are reused during `#243`'s alias window): a local git repo, no remote, never a worktree of the app repo. Created by `scripts/init-project.sh` |
 | `SKILL_DIR` | The folder holding this file |
 | Project config | `$FOREMAN_HOME/.foreman/project.json`; read it at preflight and whenever a phase names a field (`repo.github`, `tracker.*`, `traycer.*`, `shared_surfaces`, `owner_only`, ...). Scripts read fields with `scripts/project.sh` |
 | Ledger | `$FOREMAN_HOME/.foreman/state.md` (sole writer: the foreman; commit after every change) |
@@ -47,16 +47,26 @@ The foreman is the tracking and quality-control session for one project. It owns
 | Orchestrator seat | `orchestrator.harnessId` · `orchestrator.model`, surface `gui`, `full_access`, created as a directly addressable bot under `runtime-compatibility.md` (never a native sub-agent tool); the agent selection guide may override per dispatch. Orchestrators run `orchestrator.workflow` |
 | Owner voice | `owner_voice` (default `owner-voice.md`): everything the owner reads |
 | Agent contract | `agent-contract.md`: everything an agent reads |
-| Session titles | Milestone first: `M<N> orchestrator: <short name>`; sub-agents `M<N> <key> implementer`, `M<N> QA: <key>`, `M<N> Review: PR #n`; the charter responsibility uses the same string as the title. The foreman is `Foreman: <name>`; it sets this on itself at preflight unless the title already starts with `Foreman:` (check 10; 0.3.14) |
+| Session titles | Milestone first: `M<N> orchestrator: <short name>`; sub-agents `M<N> <key> implementer`, `M<N> QA: <key>`, `M<N> Review: PR #n`; the charter responsibility uses the same string as the title. The coordinator is `Showrunner: <name>`; it sets this on itself at preflight unless the title already starts with `Showrunner:` or legacy `Foreman:` (check 10; `#243` alias window) |
 
 ## 0. Preflight — every session start, after every compaction, and after every seat swap
 
-**Pause first (0.3.7).** Before step 1, read `paused` in the ledger. For a pending successor or a read-only request, defer all writes including warnings, counts and trimming until authorized. Only the confirmed incumbent may update the ledger. If it is set, `phases/pause.md` governs this turn: preflight still runs, a FAIL is told once (the owner must know), and WARNs are logged in the ledger and told at resume.
+**Entry-context detection (first-run & non-Traycer routing).** Before running the established-coordinator checks below:
+
+1. **Non-Traycer / standalone session:** if `traycer_get_self` or Traycer bot/agent tools are absent, decline cleanly in owner voice: state that the multi-orchestrator Showrunner coordinator currently requires Traycer, point to standalone `/dev` as the working path, **write nothing to `.dev.json`**, leave standalone `/dev` operational, and stop. (Stateless in `#275`; persistence deferred to `#244`.)
+2. **Read-only directory probe:** run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh" --probe` (using `harness` from `traycer_get_self`). Route across the three coordinator startup paths (plus first-run bootstrap):
+   - **Receipt-only Turn-1 readiness check** (narrow explicit exception to the owner-only invocation gate): permitted **only** when `preflight.sh --probe` returns `mode: "init_pending"` with a matching `bootstrap_agent_id` (and `.foreman/bootstrap.json` exists without `.foreman/state.md`), `traycer_get_self` matches `bootstrap.foreman_agent_id`, and the incoming parent message is the receipt-only Turn-1 readiness brief (stop closed on `invalid_config` or `app_checkout`). It may **only** run independent safety checks (`cwd == FOREMAN_HOME`, active workspaces allowing Traycer's `~/.traycer` host-support co-mount on Antigravity, loaded skill path, exposed memory boundary, not inside app repo) and return the one short setup-only readiness check (never tracker writes, backlog scans, `init`, or orchestrator launches); skip Check 0 `TODO` failure, Check 7 tracker lookup, and Check 8 missing ledger, then stop.
+   - `configured` → continue with the Pause-first check and steps 1–4 below (full `preflight.sh` + Check 7 + Check 10), then the requested phase (`status` by default). An explicit `init` dispatched in a `configured` home **refuses** to overwrite or re-seed an existing `.foreman/state.md` (see `phases/init.md` § Existing coordinator home).
+   - `init_pending` → applies **only** when `.foreman/state.md` does **not** exist (no regular file, directory, or symlink at that path; if a ledger exists with incomplete `project.json` or `.foreman/state.md` is a directory/symlink, `--probe` returns `invalid_config` and stops closed — never bypass `paused` or incumbent custody). Run independent safety checks first (not inside app repo, expected folder, memory boundary). **When `.foreman/bootstrap.json` is present**, verify self/roster custody **before writing `.foreman/init-decisions.md` or any other file**: `traycer_get_self` must match `bootstrap.foreman_agent_id`, and `traycer_list_agents(detail="full")` must confirm the bound bot's workspace matches canonical `coordinator_home` (stop closed with zero writes on any mismatch or conflict; preserve the no-binding manual path when `.foreman/bootstrap.json` is absent). Then route directly to `phases/init.md` § Existing coordinator home to resolve `TODO` fields, **defer Check 7 (tracker milestones) until tracker identity is confirmed**, and run full preflight validation (`preflight.sh` + Check 7) before creating `.foreman/state.md`.
+   - `app_checkout` or `uninitialized` → **do not stop at Check 0 or Check 1**; enter automatic first-run bootstrap in `phases/init.md` § First-run bootstrap.
+   - `invalid_config` → stop closed, report the redacted reason in owner voice, and do not auto-bootstrap over a broken or ledger-backed config.
+
+**Pause first (0.3.7).** Before step 1 in an established coordinator home, read `paused` in the ledger. For a pending successor or a read-only request, defer all writes including warnings, counts and trimming until authorized. Only the confirmed incumbent may update the ledger. If it is set, `phases/pause.md` governs this turn: preflight still runs, a FAIL is told once (the owner must know), and WARNs are logged in the ledger and told at resume.
 
 1. `traycer_get_self`: note the agent id and the **harness** (claude, codex, opencode, ...).
 2. Run `FOREMAN_HARNESS=<harness> bash "${CLAUDE_SKILL_DIR}/scripts/preflight.sh"` from `$FOREMAN_HOME`.
 3. Complete the session checks and runtime capability check in `phases/preflight.md`. A new coordinator id follows `phases/self-rotation.md` before any ledger write. Apply the same-chat seat swap rule only for the current confirmed owner.
-4. Any FAIL: stop, tell the owner in owner voice what failed and what fixes it, do nothing else. The foreman never proceeds "carefully" on a failed preflight. A WARN is told to the owner once and does not stop the foreman. Exception: `init` proceeds past check 0 (TODO fields) and check 8 (no ledger), which it exists to fix.
+4. Any FAIL: stop, tell the owner in owner voice what failed and what fixes it, do nothing else. The coordinator never proceeds "carefully" on a failed preflight. A WARN is told to the owner once and does not stop it. Exception: `init` proceeds past check 0 (TODO fields) and check 8 (no ledger), which it exists to fix.
 
 ## ⚓ Session State Anchor (execute on every turn)
 
@@ -92,7 +102,7 @@ Resolve `$ARGUMENTS` to one row. No argument means `status`.
 | Argument | Phase file | What happens |
 |---|---|---|
 | `status` | `phases/status.md` | Read the tracker per milestone, read each orchestrator's last report, post the status update, reply to the owner |
-| `init` | `phases/init.md` | First run in a new foreman folder: fill `project.json` with the owner, validate, seed the ledger |
+| `init` | `phases/init.md` | First-run bootstrap from a project checkout or uninitialized folder (confirm, create home, launch & rebind `Showrunner: <name>` bot, Turn-1 readiness check), or resume init in an existing coordinator home |
 | `open <milestone>` | `phases/open-milestone.md` | Charter exists and is filled? Then spawn the orchestrator |
 | `retire <agent>` | `phases/retire.md` | Run the handoff protocol |
 | `request` | `phases/request.md` | Broker a cross-milestone contract |
@@ -126,4 +136,4 @@ Shared-surface announcements from orchestrators are handled in `phases/shared-su
 - No reliance on retired claude-mem settings for native routing. Verify the approved role boundary separately before dispatch. What a successor needs is in the ledger and the handoff packet; an adapter in `memory/` is advisory and the ledger wins on conflict.
 - No direct database access. Database evidence comes from a read-only query the owner approved in the charter, run by an orchestrator or operator, and quoted with its result.
 - No creation of tracker milestones, no reopening of issues on a failed audit until the owner has reviewed the first three audits (propose and wait).
-- No closing of issues except one an audit verified in the merged-but-open sweep (`phases/audit.md`), and no filing of issues except through the GitHub bridge (`phases/intake.md`, Linear trackers only).
+- No closing of issues except one an audit verified in the merged-but-open sweep (`phases/audit.md`), and no filing of issues except through the GitHub bridge (`phases/intake.md`, Linear trackers only) or the single standing `"Showrunner status"` / `"Foreman status"` issue created once on the first authorized `status` pass when absent (`phases/status.md`, `trackers/github.md`; never during first-run setup).
